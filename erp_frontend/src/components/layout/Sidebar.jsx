@@ -15,6 +15,17 @@ import {
   X 
 } from 'lucide-react';
 
+const ALL_EMPLOYEE_ROLES = [
+  'Super Admin',
+  'Founder and Director',
+  'Manager',
+  'Team Leader',
+  'BDE LEVEL1',
+  'BDE LEVEL2',
+  'Receptionist',
+  'Raptor Marketing',
+];
+
 export default function Sidebar({ closeMobile }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -47,19 +58,19 @@ export default function Sidebar({ closeMobile }) {
       name: 'Attendance', 
       path: '/attendance', 
       icon: UserCheck, 
-      roles: ['Super Admin', 'Founder and Director', 'Manager', 'Team Leader', 'BDE LEVEL1', 'BDE LEVEL2', 'Receptionist', 'Raptor Marketing'] 
+      roles: ALL_EMPLOYEE_ROLES 
     },
     { 
       name: 'Leave Action Center', 
       path: '/leaves', 
       icon: CalendarOff, 
-      roles: ['Super Admin', 'Founder and Director', 'Manager', 'Team Leader'] 
+      roles: ALL_EMPLOYEE_ROLES 
     },
     { 
       name: 'Payroll Engine', 
       path: '/payroll', 
       icon: CircleDollarSign, 
-      roles: ['Super Admin', 'Founder and Director'] 
+      roles: ALL_EMPLOYEE_ROLES 
     },
     { 
       name: 'Master Targets', 

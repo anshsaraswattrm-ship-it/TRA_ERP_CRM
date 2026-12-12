@@ -10,6 +10,9 @@ const documentRoutes = require('./src/routes/documentRoutes');
 
 const startAttendanceCron = require('./src/utils/cronJobs'); 
 
+const leaveRoutes = require('./src/routes/leaveRoutes');
+const payrollRoutes = require('./src/routes/payrollRoutes');
+
 const app = express();
 
 // Connect to Database
@@ -73,6 +76,9 @@ seedAdmin();
 // API Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/attendance', attendanceRoutes);
+
+app.use('/api/leaves', leaveRoutes);
+app.use('/api/payroll', payrollRoutes);
 
 // ✅ Document Routes Mounted Here
 app.use('/api/documents', documentRoutes);

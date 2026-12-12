@@ -1,13 +1,163 @@
-import { Calendar, CheckCircle2, XCircle, Clock, FileText } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Calendar, CheckCircle2, XCircle, FileText, Loader2 } from 'lucide-react';
+
+const API_BASE = 'https://tra-erp-crm.onrender.com';
 
 export default function LeaveCenter() {
+  const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
+  const userRole = userInfo?.role || '';
+  const isAdmin = ['Super Admin', 'Founder and Director', 'Manager'].includes(userRole);
+
+  const [loading, setLoading] = useState(false);
+  const [actionId, setActionId] = useState(null);
+  const [leaveType, setLeaveType] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [reason, setReason] = useState('');
+  const [waiveNote, setWaiveNote] = useState('');
+
+  const [banner, setBanner] = useState(null); // { type: 'success' | 'error', text: string }
+  const [myLeaves, setMyLeaves] = useState([]);
+  const [allLeaves, setAllLeaves] = useState([]);
+
+  const getAuthHeaders = () => ({
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${userInfo?.token}`,
+  });
+
+  const showBanner = (type, text) => {
+    setBanner({ type, text });
+  };
+
+  const fetchLeaves = async () => {
+    try {
+      const resMy = await fetch(`${API_BASE}/api/leaves/my-leaves`, {
+        headers: getAuthHeaders(),
+      });
+      if (resMy.ok) {
+        const dataMy = await resMy.json();
+        setMyLeaves(Array.isArray(dataMy) ? dataMy : []);
+      }
+
+      if (isAdmin) {
+        const resAll = await fetch(`${API_BASE}/api/leaves/all`, {
+          headers: getAuthHeaders(),
+        });
+        if (resAll.ok) {
+          const dataAll = await resAll.json();
+          setAllLeaves(Array.isArray(dataAll) ? dataAll : []);
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching leaves:', err);
+      showBanner('error', 'Unable to load leave records.');
+    }
+  };
+
+  useEffect(() => {
+    if (userInfo?.token) {
+      fetchLeaves();
+    }
+  }, [userInfo?.token]);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!leaveType || !startDate || !endDate || !reason.trim()) {
+      showBanner('error', 'Please fill in leave type, start date, end date, and reason.');
+      return;
+    }
+
+    setLoading(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/leaves/apply`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          leaveType,
+          startDate,
+          endDate,
+          reason: reason.trim(),
+          waiveDeductionNote: waiveNote.trim(),
+        }),
+      });
+      const data = await res.json();
+
+      if (res.ok) {
+        showBanner('success', 'Leave application submitted and sent for approval.');
+        setLeaveType('');
+        setStartDate('');
+        setEndDate('');
+        setReason('');
+        setWaiveNote('');
+        fetchLeaves();
+      } else {
+        showBanner('error', data.message || 'Failed to submit leave application.');
+      }
+    } catch (err) {
+      console.error('Apply leave error:', err);
+      showBanner('error', 'Network error while submitting leave request.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAction = async (id, status) => {
+    setActionId(id);
+    setBanner(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/leaves/${id}/status`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ status }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showBanner('success', `Leave request marked as ${status}.`);
+        fetchLeaves();
+      } else {
+        showBanner('error', data.message || 'Failed to update leave status.');
+      }
+    } catch (err) {
+      console.error('Status update error:', err);
+      showBanner('error', 'Network error while updating status.');
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const rows = isAdmin ? allLeaves : myLeaves;
+
   return (
     <div className="w-full px-4 sm:px-6 lg:px-8 pb-12 pt-4 relative overflow-x-hidden">
       <div className="mb-6 sm:mb-8">
-        <h2 className="text-2xl sm:text-3xl font-extrabold text-[#084e8d] tracking-tight">Leave Action Center</h2>
-        <p className="text-xs sm:text-sm text-slate-500 mt-1 sm:mt-2">Manage your leave applications and team approvals.</p>
+        <h2 className="text-2xl sm:text-3xl font-extrabold text-[#084e8d] tracking-tight">
+          Leave Action Center
+        </h2>
+        <p className="text-xs sm:text-sm text-slate-500 mt-1 sm:mt-2">
+          Manage your leave applications and team approvals.
+        </p>
       </div>
-      
+
+      {banner && (
+        <div
+          className={`mb-6 px-4 py-3 rounded-xl border text-xs sm:text-sm font-semibold flex items-center justify-between ${
+            banner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          <span>{banner.text}</span>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="text-xs font-bold opacity-70 hover:opacity-100 ml-4 cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8">
         {/* Apply Leave Form */}
         <div className="lg:col-span-1 bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-slate-200/80 relative overflow-hidden h-fit">
@@ -18,137 +168,215 @@ export default function LeaveCenter() {
             </div>
             <h3 className="text-base sm:text-lg font-bold text-slate-800">Apply for Leave</h3>
           </div>
-          
-          <form className="space-y-4 sm:space-y-5">
+
+          <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5">
             <div>
-              <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">Type of Leave</label>
-              <select className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none">
-                <option value="" disabled selected>Select Leave Type</option>
-                <option>Casual Leave (CL)</option>
-                <option>Sick Leave (SL)</option>
-                <option>Half-Day Leave</option>
-                <option>Compensatory Off (Comp Off)</option>
-                <option>Maternity Leave</option>
-                <option>Paternity Leave</option>
-                <option>Bereavement Leave</option>
-                <option>Other</option>
+              <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">
+                Type of Leave
+              </label>
+              <select
+                required
+                value={leaveType}
+                onChange={(e) => setLeaveType(e.target.value)}
+                className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none"
+              >
+                <option value="" disabled>
+                  Select Leave Type
+                </option>
+                <option value="Paid Leave (1 p/m)">Paid Leave (1 p/m)</option>
+                <option value="Sick Leave (SL)">Sick Leave (SL)</option>
+                <option value="Half-Day Leave">Half-Day Leave</option>
+                <option value="Compensatory Off (Comp Off)">Compensatory Off (Comp Off)</option>
+                <option value="Maternity Leave">Maternity Leave</option>
+                <option value="Paternity Leave">Paternity Leave</option>
+                <option value="Bereavement Leave">Bereavement Leave</option>
+                <option value="Other">Other</option>
               </select>
             </div>
-            
+
             <div className="flex flex-col sm:flex-row gap-4">
               <div className="w-full sm:w-1/2">
-                <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">Start Date</label>
-                <input type="date" className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none" />
+                <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">
+                  Start Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none"
+                />
               </div>
               <div className="w-full sm:w-1/2">
-                <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">End Date</label>
-                <input type="date" className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none" />
+                <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">
+                  End Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none"
+                />
               </div>
             </div>
-            
+
             <div>
-              <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">Reason / Remarks</label>
-              <textarea 
-                rows="3" 
+              <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">
+                Reason / Remarks
+              </label>
+              <textarea
+                rows="3"
+                required
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
                 placeholder="Briefly describe your reason..."
                 className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none resize-none"
               ></textarea>
             </div>
-            
-            <button type="button" className="w-full bg-[#084e8d] text-white py-3 rounded-xl hover:bg-[#063a6b] text-sm font-bold shadow-lg shadow-[#084e8d]/20 transition-all transform hover:-translate-y-0.5 mt-2">
-              Submit Application
+
+            <div>
+              <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">
+                Extra Hours / Founder Discussion Note (Optional)
+              </label>
+              <input
+                type="text"
+                value={waiveNote}
+                onChange={(e) => setWaiveNote(e.target.value)}
+                placeholder="e.g., Worked extra hours earlier / discussed with founder"
+                className="block w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full bg-[#084e8d] text-white py-3 rounded-xl hover:bg-[#063a6b] text-sm font-bold shadow-lg shadow-[#084e8d]/20 transition-all transform hover:-translate-y-0.5 mt-2 flex items-center justify-center cursor-pointer disabled:opacity-60"
+            >
+              {loading && <Loader2 className="animate-spin mr-2" size={18} />}
+              {loading ? 'Submitting...' : 'Submit Application'}
             </button>
           </form>
         </div>
-  
-        {/* Approval Pipeline */}
+
+        {/* Approval Pipeline / History */}
         <div className="lg:col-span-2 bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-slate-200/80 w-full min-w-0">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-5 sm:mb-6 pb-4 border-b border-slate-100 gap-3">
             <div className="flex items-center">
               <div className="bg-[#084e8d]/10 p-2 rounded-lg mr-3 flex-shrink-0">
                 <FileText className="text-[#084e8d]" size={20} />
               </div>
-              <h3 className="text-base sm:text-lg font-bold text-slate-800">Approval Pipeline</h3>
+              <h3 className="text-base sm:text-lg font-bold text-slate-800">
+                {isAdmin ? 'Approval Pipeline' : 'My Leave History'}
+              </h3>
             </div>
             <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider self-start sm:self-auto flex-shrink-0">
-              TL / Manager Access
+              {isAdmin ? 'Founder / Admin / TL Access' : 'Employee Portal'}
             </span>
           </div>
-          
+
           <div className="overflow-x-auto rounded-xl border border-slate-100">
             <table className="min-w-full divide-y divide-slate-100">
               <thead className="bg-slate-50/50">
                 <tr>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">Employee</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">Leave Type & Dates</th>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">Duration</th>
-                  <th className="px-4 py-3 text-right text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">Action</th>
+                  <th className="px-4 py-3 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                    Employee
+                  </th>
+                  <th className="px-4 py-3 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                    Leave Type & Dates
+                  </th>
+                  <th className="px-4 py-3 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                    Status
+                  </th>
+                  {isAdmin && (
+                    <th className="px-4 py-3 text-right text-[11px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                      Action
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                
-                {/* Pending Request 1 */}
-                <tr className="hover:bg-slate-50/50 transition-colors">
-                  <td className="px-4 py-4 whitespace-nowrap">
-                    <div className="flex flex-col">
-                      <span className="font-bold text-slate-800 text-xs sm:text-sm">Aman Sharma</span>
-                      <span className="text-[11px] sm:text-xs font-medium text-slate-500">BDE</span>
-                    </div>
-                  </td>
-                  <td className="px-4 py-4 whitespace-nowrap">
-                    <div className="flex flex-col">
-                      <span className="font-semibold text-[#084e8d] text-[11px] sm:text-xs mb-1">Sick Leave (SL)</span>
-                      <span className="text-slate-600 text-[11px] sm:text-xs">12 Oct - 14 Oct</span>
-                    </div>
-                  </td>
-                  <td className="px-4 py-4 whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-1 rounded-md text-[11px] sm:text-xs font-semibold">
-                      <Clock size={12} /> 3 Days
-                    </span>
-                  </td>
-                  <td className="px-4 py-4 whitespace-nowrap">
-                    <div className="flex justify-end gap-2">
-                      <button className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-emerald-50 text-emerald-600 border border-emerald-200 rounded-lg hover:bg-emerald-500 hover:text-white transition-colors text-[11px] sm:text-xs font-bold shadow-sm">
-                        <CheckCircle2 size={14} /> Accept
-                      </button>
-                      <button className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-[#e9272e]/10 text-[#e9272e] border border-[#e9272e]/30 rounded-lg hover:bg-[#e9272e] hover:text-white transition-colors text-[11px] sm:text-xs font-bold shadow-sm">
-                        <XCircle size={14} /> Reject
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-
-                {/* Pending Request 2 */}
-                <tr className="hover:bg-slate-50/50 transition-colors">
-                  <td className="px-4 py-4 whitespace-nowrap">
-                    <div className="flex flex-col">
-                      <span className="font-bold text-slate-800 text-xs sm:text-sm">Rahul Verma</span>
-                      <span className="text-[11px] sm:text-xs font-medium text-slate-500">Process Associate</span>
-                    </div>
-                  </td>
-                  <td className="px-4 py-4 whitespace-nowrap">
-                    <div className="flex flex-col">
-                      <span className="font-semibold text-[#084e8d] text-[11px] sm:text-xs mb-1">Casual Leave (CL)</span>
-                      <span className="text-slate-600 text-[11px] sm:text-xs">20 Oct</span>
-                    </div>
-                  </td>
-                  <td className="px-4 py-4 whitespace-nowrap">
-                    <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-1 rounded-md text-[11px] sm:text-xs font-semibold">
-                      <Clock size={12} /> 1 Day
-                    </span>
-                  </td>
-                  <td className="px-4 py-4 whitespace-nowrap">
-                    <div className="flex justify-end gap-2">
-                      <button className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-emerald-50 text-emerald-600 border border-emerald-200 rounded-lg hover:bg-emerald-500 hover:text-white transition-colors text-[11px] sm:text-xs font-bold shadow-sm">
-                        <CheckCircle2 size={14} /> Accept
-                      </button>
-                      <button className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-[#e9272e]/10 text-[#e9272e] border border-[#e9272e]/30 rounded-lg hover:bg-[#e9272e] hover:text-white transition-colors text-[11px] sm:text-xs font-bold shadow-sm">
-                        <XCircle size={14} /> Reject
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-
+                {rows.length > 0 ? (
+                  rows.map((item) => (
+                    <tr key={item._id} className="hover:bg-slate-50/50 transition-colors">
+                      <td className="px-4 py-4 whitespace-nowrap">
+                        <div className="flex flex-col">
+                          <span className="font-bold text-slate-800 text-xs sm:text-sm">
+                            {item.employee?.name || userInfo?.name || 'Employee'}
+                          </span>
+                          <span className="text-[11px] sm:text-xs font-medium text-slate-500">
+                            {item.employee?.role || userInfo?.role || '-'} ({item.employeeId})
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-4">
+                        <div className="flex flex-col">
+                          <span className="font-semibold text-[#084e8d] text-[11px] sm:text-xs mb-0.5">
+                            {item.leaveType || 'Paid Leave'} • {item.daysCount || 1}d
+                          </span>
+                          <span className="text-slate-600 text-[11px] sm:text-xs">
+                            {item.startDate}
+                            {item.endDate && item.endDate !== item.startDate ? ` to ${item.endDate}` : ''}
+                          </span>
+                          <span className="text-slate-500 text-[11px] italic mt-0.5">{item.reason}</span>
+                          {item.waiveDeductionNote && (
+                            <span className="text-indigo-700 text-[10px] font-medium mt-0.5">
+                              Note: {item.waiveDeductionNote}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-4 whitespace-nowrap">
+                        <span
+                          className={`px-2.5 py-1 text-[10px] font-bold rounded-full uppercase ${
+                            item.status === 'Approved'
+                              ? 'bg-green-100 text-green-800'
+                              : item.status === 'Rejected'
+                              ? 'bg-red-100 text-red-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {item.status}
+                        </span>
+                      </td>
+                      {isAdmin && (
+                        <td className="px-4 py-4 whitespace-nowrap text-right">
+                          {item.status === 'Pending' ? (
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                disabled={actionId === item._id}
+                                onClick={() => handleAction(item._id, 'Approved')}
+                                className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-emerald-50 text-emerald-600 border border-emerald-200 rounded-lg hover:bg-emerald-500 hover:text-white transition-colors text-[11px] sm:text-xs font-bold shadow-sm cursor-pointer"
+                              >
+                                <CheckCircle2 size={14} /> Accept
+                              </button>
+                              <button
+                                type="button"
+                                disabled={actionId === item._id}
+                                onClick={() => handleAction(item._id, 'Rejected')}
+                                className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-[#e9272e]/10 text-[#e9272e] border border-[#e9272e]/30 rounded-lg hover:bg-[#e9272e] hover:text-white transition-colors text-[11px] sm:text-xs font-bold shadow-sm cursor-pointer"
+                              >
+                                <XCircle size={14} /> Reject
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400 font-medium">Processed</span>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td
+                      colSpan={isAdmin ? 4 : 3}
+                      className="px-6 py-8 text-center text-xs text-slate-500 font-medium"
+                    >
+                      No leave applications found.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

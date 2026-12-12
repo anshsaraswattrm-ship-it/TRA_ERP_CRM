@@ -28,6 +28,10 @@ const userSchema = new mongoose.Schema(
       enum: ['Super Admin', 'Founder and Director', 'Manager', 'Team Leader', 'BDE LEVEL1', 'BDE LEVEL2', 'Receptionist', 'Raptor Marketing'],
       default: 'BDE LEVEL1'
     },
+    baseSalary: {
+      type: Number,
+      default: 25000,
+    },
     faceDescriptor: {
       type: [Number], // AI model returns a 128-dimensional array of numbers
       default: [],
