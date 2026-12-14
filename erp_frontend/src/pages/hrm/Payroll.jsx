@@ -22,19 +22,17 @@ const ALL_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep
 const formatINR = (num) => `₹${Number(num || 0).toLocaleString('en-IN')}`;
 
 const getAvailableMonthsForYear = (yr) => {
-  if (Number(yr) === 2026) return ['Dec']; // Payroll starts from Dec 2026
+  if (Number(yr) === 2026) return ['Dec'];
   return ALL_MONTHS;
 };
 
 const getBucketCategory = (log) => {
   if (log.bucket) return log.bucket;
   if (log.status === 'Absent') return 'short';
-  if (log.status === 'Unpaid Half Day') return 'half';
   const hrs = Number(log.workedHours || 0);
+  if (log.status === 'Unpaid Half Day' || (hrs >= 3.75 && hrs <= 4.75)) return 'half';
   if (hrs >= 8.5) return 'full';
-  if (hrs >= 8.0) return 'normal';
-  if (hrs >= 4.0) return 'half';
-  return 'short';
+  return 'normal';
 };
 
 export default function Payroll() {
@@ -57,35 +55,26 @@ export default function Payroll() {
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState(null);
 
-  // Top-right Base Salary Setup Modal
   const [salarySetupOpen, setSalarySetupOpen] = useState(false);
-
-  // Attendance Breakdown Window (clicking an employee row)
   const [attendanceModalRecord, setAttendanceModalRecord] = useState(null);
-
-  // Action Dropdown Menu per row (Approve Salary vs Adjust & Approve)
   const [openActionMenuId, setOpenActionMenuId] = useState(null);
-
-  // Selected Payroll Drawer / Modal for Per-Day Adjustment & Two-Way Messages
   const [activeRecord, setActiveRecord] = useState(null);
 
-  // Management Meta Form (Incentives / Status)
   const [incentivesInput, setIncentivesInput] = useState('');
   const [incentiveNoteInput, setIncentiveNoteInput] = useState('');
   const [statusInput, setStatusInput] = useState('Draft');
 
-  // Per-Day Adjustment Form ("why to adjust")
   const [adjDate, setAdjDate] = useState('');
   const [adjWorkedHours, setAdjWorkedHours] = useState('');
   const [adjType, setAdjType] = useState('Extra Hours Offset');
   const [adjAmount, setAdjAmount] = useState('');
   const [adjReason, setAdjReason] = useState('');
 
-  // Inline review inputs per adjustment id
   const [reviewNotes, setReviewNotes] = useState({});
   const [reviewAmounts, setReviewAmounts] = useState({});
 
-  // Two-Way Message Input
+  // Per-day Late / Early Leave Dialogue & Two-Way Chat
+  const [perDayNoteDate, setPerDayNoteDate] = useState('');
   const [chatText, setChatText] = useState('');
   const [selectedAdjIdForMsg, setSelectedAdjIdForMsg] = useState('');
 
@@ -163,7 +152,6 @@ export default function Payroll() {
     }
   }, [selectedMonth, selectedYear, userInfo?.token]);
 
-  // Export single employee's Attendance Sheet + Salary Summary into CSV
   const downloadEmployeePayrollCSV = (record) => {
     const empName = record.employee?.name || userInfo?.name || 'Employee';
     const empRole = record.employee?.role || userRole || '';
@@ -183,15 +171,14 @@ export default function Payroll() {
     );
     lines.push('');
 
-    // Salary Summary Section
     lines.push(['SALARY BREAKDOWN (PER DAY = BASE / 30)'].map(escapeCSV).join(','));
     lines.push(
       [
         'Base Salary (INR)',
         'Per Day Rate (Base/30)',
         '8h+ Days (8.5h+)',
-        'Normal Shift Days (8h-8.49h)',
-        'Half Days (0.5 Cut)',
+        'Normal Shift Days',
+        'Half Days (4-4.5h / 0.5 Cut)',
         'Approved Paid Leave',
         'Net LWP Cut Days',
         'LWP Deduction (INR)',
@@ -221,7 +208,6 @@ export default function Payroll() {
     );
     lines.push('');
 
-    // Daily Attendance Sheet Section
     lines.push(['DAILY ATTENDANCE LOGS'].map(escapeCSV).join(','));
     lines.push(
       ['Date', 'Clock In', 'Clock Out', 'Worked Duration', 'Day Deduction', 'Status']
@@ -238,7 +224,7 @@ export default function Payroll() {
             lg.clockInTime,
             lg.clockOutTime,
             lg.workedFormatted || `${lg.workedHours}h`,
-            lg.dayCut ? `${lg.dayCut} Day Cut` : '0 (Full Pay)',
+            lg.dayCut ? `${lg.dayCut} Day Cut` : '0 (No Auto Cut)',
             lg.status,
           ]
             .map(escapeCSV)
@@ -249,12 +235,11 @@ export default function Payroll() {
       lines.push(['No attendance logs recorded for this month'].map(escapeCSV).join(','));
     }
 
-    // Adjustments Section
     if ((record.dayAdjustments || []).length > 0) {
       lines.push('');
-      lines.push(['PER-DAY ADJUSTMENTS'].map(escapeCSV).join(','));
+      lines.push(['PER-DAY NOTES & ADJUSTMENTS'].map(escapeCSV).join(','));
       lines.push(
-        ['Date', 'Type', 'Worked Hours', 'Amount (INR)', 'Reason', 'Approval Status']
+        ['Date', 'Type', 'Worked Hours', 'Amount (INR)', 'Reason / Note', 'Status']
           .map(escapeCSV)
           .join(',')
       );
@@ -287,7 +272,6 @@ export default function Payroll() {
     URL.revokeObjectURL(url);
   };
 
-  // Direct Approve Salary + Auto CSV Download
   const handleDirectApproveSalary = async (record) => {
     setOpenActionMenuId(null);
     setSaving(true);
@@ -365,6 +349,7 @@ export default function Payroll() {
     setAdjWorkedHours('');
     setAdjAmount('');
     setAdjReason('');
+    setPerDayNoteDate(record.dailyLogs?.[record.dailyLogs.length - 1]?.date || '');
     setChatText('');
     setSelectedAdjIdForMsg('');
   };
@@ -490,6 +475,7 @@ export default function Payroll() {
         body: JSON.stringify({
           text: chatText.trim(),
           adjId: selectedAdjIdForMsg || undefined,
+          dayDate: !selectedAdjIdForMsg && perDayNoteDate ? perDayNoteDate : undefined,
         }),
       });
       if (res.ok) {
@@ -511,19 +497,17 @@ export default function Payroll() {
 
   return (
     <div className="w-full px-4 sm:px-6 lg:px-8 pb-12 pt-4 relative overflow-x-hidden">
-      {/* Header + Top-Right Controls (Month, Year & Base Salary Setup Box) */}
+      {/* Header + Top-Right Controls */}
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-6 gap-4">
         <div>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-[#084e8d] tracking-tight flex items-center gap-2">
             <Calculator size={26} /> Automated Payroll Engine
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Per-Day Rate = Base ÷ 30 • Half Day = 0.5d Cut • Absent = 1d Cut • Click employee for {selectedMonth}{' '}
-            {selectedYear} sheet.
+            Per-Day = Base ÷ 30 • Half Day only on ~4–4.5h shift (0.5d cut) • Late/Early has no auto half-day cut.
           </p>
         </div>
 
-        {/* Top-Right Corner Control Box */}
         <div className="flex flex-wrap items-center gap-2.5 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs w-full lg:w-auto justify-end">
           <select
             value={selectedMonth}
@@ -590,7 +574,7 @@ export default function Payroll() {
                   Employee (Click for Sheet)
                 </th>
                 <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                  8h+ / Normal / Half &amp; Short
+                  8h+ / Normal / Half &amp; Absent
                 </th>
                 <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                   Base Salary (÷30)
@@ -642,11 +626,10 @@ export default function Payroll() {
                             8h+ (8.5h+): {row.presentDays}d
                           </span>
                           <span className="font-semibold text-slate-700">
-                            Normal (8h–8.49h): {row.normalShiftDays ?? 0}d
+                            Normal / Flex: {row.normalShiftDays ?? 0}d
                           </span>
                           <span className="text-red-600 font-bold">
-                            Half/Short: {row.underEightHourDays}d (Half: {row.halfDaysCount ?? 0}d) • Leave:{' '}
-                            {row.approvedPaidLeaves}/1
+                            Half Day (4–4.5h): {row.halfDaysCount ?? 0}d • Absent/Short: {row.underEightHourDays}d
                           </span>
                         </div>
                       </td>
@@ -907,7 +890,6 @@ export default function Payroll() {
               )}
             </div>
 
-            {/* Color-Coded Summary Pills */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 my-4">
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
                 <div className="text-[11px] font-bold text-emerald-700 uppercase">8h+ (8.5h+) Days</div>
@@ -916,26 +898,27 @@ export default function Payroll() {
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-slate-100 border border-slate-200">
-                <div className="text-[11px] font-bold text-slate-700 uppercase">Normal (8h–8.49h)</div>
+                <div className="text-[11px] font-bold text-slate-700 uppercase">Normal / Flex Days</div>
                 <div className="text-xl font-extrabold text-slate-800 mt-0.5">
                   {attendanceModalRecord.normalShiftDays ?? 0} Days
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
-                <div className="text-[11px] font-bold text-amber-700 uppercase">Half Days (0.5 Cut)</div>
+                <div className="text-[11px] font-bold text-amber-700 uppercase">Half Days (4–4.5h)</div>
                 <div className="text-xl font-extrabold text-amber-800 mt-0.5">
                   {attendanceModalRecord.halfDaysCount ?? 0} Days
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-red-50 border border-red-200">
-                <div className="text-[11px] font-bold text-red-700 uppercase">LWP Cut ({attendanceModalRecord.lwpDays}d)</div>
+                <div className="text-[11px] font-bold text-red-700 uppercase">
+                  LWP Cut ({attendanceModalRecord.lwpDays}d)
+                </div>
                 <div className="text-xl font-extrabold text-red-800 mt-0.5">
                   - {formatINR(attendanceModalRecord.lwpDeduction)}
                 </div>
               </div>
             </div>
 
-            {/* Monthly Attendance Table */}
             <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
                 <thead className="bg-slate-100 text-slate-700">
@@ -986,15 +969,15 @@ export default function Payroll() {
                               </span>
                             ) : isNormal ? (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 uppercase">
-                                Normal ({log.status})
+                                {log.status} (No Auto Half-Day)
                               </span>
                             ) : isHalf ? (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 uppercase">
-                                Half Day • 0.5d Cut ({log.status})
+                                Half Day • 0.5d Cut
                               </span>
                             ) : (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-100 text-red-700 uppercase">
-                                1d Cut ({log.status})
+                                Absent • 1d Cut
                               </span>
                             )}
                           </td>
@@ -1016,7 +999,7 @@ export default function Payroll() {
         </div>
       )}
 
-      {/* Per-Day Adjustment + Incentives + Two-Way Message Drawer/Modal */}
+      {/* Per-Day Adjustment + Incentives + Two-Way Late/Early Dialogue Drawer */}
       {activeRecord && (
         <div className="fixed inset-0 z-[74] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 relative my-auto">
@@ -1118,7 +1101,7 @@ export default function Payroll() {
                         required
                         value={adjDate}
                         onChange={(e) => setAdjDate(e.target.value)}
-                        placeholder="e.g., 12 Dec 2026"
+                        placeholder="e.g., 14 Dec 2026"
                         className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
                       />
                     </div>
@@ -1131,7 +1114,7 @@ export default function Payroll() {
                         step="0.25"
                         value={adjWorkedHours}
                         onChange={(e) => setAdjWorkedHours(e.target.value)}
-                        placeholder="e.g., 8.2 or 9.0"
+                        placeholder="e.g., 7.5 or 9.0"
                         className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
                       />
                     </div>
@@ -1187,10 +1170,10 @@ export default function Payroll() {
                   </button>
                 </form>
 
-                {/* Existing Day Adjustments List */}
+                {/* Existing Day Adjustments & Per-Day Late/Early Notes */}
                 <div className="space-y-2.5">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                    Day Adjustments ({activeRecord.dayAdjustments?.length || 0})
+                    Day Notes &amp; Adjustments ({activeRecord.dayAdjustments?.length || 0})
                   </h4>
                   {(activeRecord.dayAdjustments || []).length > 0 ? (
                     activeRecord.dayAdjustments.map((adj) => (
@@ -1215,7 +1198,7 @@ export default function Payroll() {
                           </span>
                         </div>
                         <p className="text-slate-600">
-                          Hours: <strong>{adj.workedHours}h</strong> / {adj.requiredHours}h • Amount:{' '}
+                          Hours: <strong>{adj.workedHours}h</strong> • Amount:{' '}
                           <strong>
                             {adj.amountAdjustment >= 0 ? '+' : ''}
                             {formatINR(adj.amountAdjustment)}
@@ -1269,15 +1252,15 @@ export default function Payroll() {
                       </div>
                     ))
                   ) : (
-                    <p className="text-xs text-slate-400">No per-day adjustments logged for this month.</p>
+                    <p className="text-xs text-slate-400">No per-day notes or adjustments logged yet.</p>
                   )}
                 </div>
               </div>
 
-              {/* Right Column: Two-Way Message Thread */}
+              {/* Right Column: Two-Way Per-Day Late / Early Leave Dialogue Box */}
               <div className="flex flex-col rounded-xl border border-slate-200 bg-slate-50/60 p-4 h-full min-h-[380px]">
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] flex items-center gap-1.5 mb-3 pb-2 border-b border-slate-200">
-                  <MessageSquare size={14} /> Two-Way Adjustment & Salary Discussion
+                  <MessageSquare size={14} /> Per-Day Late / Early Leave Dialogue
                 </h4>
 
                 <div className="flex-1 space-y-2.5 overflow-y-auto max-h-72 pr-1 mb-3">
@@ -1304,33 +1287,48 @@ export default function Payroll() {
                     })
                   ) : (
                     <div className="text-center text-xs text-slate-400 py-10">
-                      No messages yet. Share details on leave waivers, extra hours, or day adjustments.
+                      Late aane ya jaldi jaane par kisi bhi din ka reason yahan likhein—Founder ko us din ka note dikh jayega.
                     </div>
                   )}
                 </div>
 
                 <form onSubmit={handleSendMessage} className="space-y-2 pt-2 border-t border-slate-200">
-                  {(activeRecord.dayAdjustments || []).length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <select
-                      value={selectedAdjIdForMsg}
-                      onChange={(e) => setSelectedAdjIdForMsg(e.target.value)}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px] text-slate-700"
+                      value={perDayNoteDate}
+                      onChange={(e) => setPerDayNoteDate(e.target.value)}
+                      className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px] font-semibold text-slate-700"
                     >
-                      <option value="">General Monthly Payroll Thread</option>
-                      {activeRecord.dayAdjustments.map((a) => (
-                        <option key={a._id} value={a._id}>
-                          Day Adj: {a.date} ({a.status})
+                      <option value="">Select Day (Late / Early Note)</option>
+                      {(activeRecord.dailyLogs || []).map((lg) => (
+                        <option key={lg._id || lg.date} value={lg.date}>
+                          {lg.date} ({lg.clockInTime} - {lg.clockOutTime})
                         </option>
                       ))}
                     </select>
-                  )}
+
+                    {(activeRecord.dayAdjustments || []).length > 0 && (
+                      <select
+                        value={selectedAdjIdForMsg}
+                        onChange={(e) => setSelectedAdjIdForMsg(e.target.value)}
+                        className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px] text-slate-700"
+                      >
+                        <option value="">General Day Thread</option>
+                        {activeRecord.dayAdjustments.map((a) => (
+                          <option key={a._id} value={a._id}>
+                            Adj: {a.date} ({a.status})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
 
                   <div className="flex gap-2">
                     <input
                       type="text"
                       value={chatText}
                       onChange={(e) => setChatText(e.target.value)}
-                      placeholder="Write a message..."
+                      placeholder="Late aane ya jaldi jaane ka reason likhein..."
                       className="flex-1 px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs outline-none focus:ring-2 focus:ring-[#084e8d]/30"
                     />
                     <button
