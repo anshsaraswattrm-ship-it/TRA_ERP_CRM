@@ -11,12 +11,31 @@ import {
   Clock,
   IndianRupee,
   Wallet,
+  Download,
+  CalendarDays,
+  ChevronDown,
 } from 'lucide-react';
 
 const API_BASE = 'https://tra-erp-crm.onrender.com';
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec'];
+const ALL_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec'];
 
 const formatINR = (num) => `₹${Number(num || 0).toLocaleString('en-IN')}`;
+
+const getAvailableMonthsForYear = (yr) => {
+  if (Number(yr) === 2026) return ['Dec']; // Payroll starts from Dec 2026
+  return ALL_MONTHS;
+};
+
+const getBucketCategory = (log) => {
+  if (log.bucket) return log.bucket;
+  if (log.status === 'Absent') return 'short';
+  if (log.status === 'Unpaid Half Day') return 'half';
+  const hrs = Number(log.workedHours || 0);
+  if (hrs >= 8.5) return 'full';
+  if (hrs >= 8.0) return 'normal';
+  if (hrs >= 4.0) return 'half';
+  return 'short';
+};
 
 export default function Payroll() {
   const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
@@ -24,16 +43,28 @@ export default function Payroll() {
   const isManagement = ['Super Admin', 'Founder and Director', 'Manager'].includes(userRole);
 
   const now = new Date();
-  const [selectedMonth, setSelectedMonth] = useState(MONTHS[now.getMonth()]);
-  const [selectedYear, setSelectedYear] = useState(now.getFullYear());
+  const initialYear = now.getFullYear() < 2026 ? 2026 : now.getFullYear();
+  const initialMonth = initialYear === 2026 ? 'Dec' : ALL_MONTHS[now.getMonth()];
+
+  const [selectedMonth, setSelectedMonth] = useState(initialMonth);
+  const [selectedYear, setSelectedYear] = useState(initialYear);
 
   const [payrolls, setPayrolls] = useState([]);
-  const [salaryDrafts, setSalaryDrafts] = useState({}); // { [userId]: number | string }
+  const [salaryDrafts, setSalaryDrafts] = useState({});
   const [savingSalaryUserId, setSavingSalaryUserId] = useState(null);
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState(null);
+
+  // Top-right Base Salary Setup Modal
+  const [salarySetupOpen, setSalarySetupOpen] = useState(false);
+
+  // Attendance Breakdown Window (clicking an employee row)
+  const [attendanceModalRecord, setAttendanceModalRecord] = useState(null);
+
+  // Action Dropdown Menu per row (Approve Salary vs Adjust & Approve)
+  const [openActionMenuId, setOpenActionMenuId] = useState(null);
 
   // Selected Payroll Drawer / Modal for Per-Day Adjustment & Two-Way Messages
   const [activeRecord, setActiveRecord] = useState(null);
@@ -67,18 +98,32 @@ export default function Payroll() {
     setBanner({ type, text });
   };
 
-  const syncActiveRecord = (list, targetId) => {
-    if (!targetId) return;
-    const found = list.find((item) => item._id === targetId);
-    if (found) {
-      setActiveRecord(found);
-      setIncentivesInput(found.incentives ?? 0);
-      setIncentiveNoteInput(found.incentiveNote || '');
-      setStatusInput(found.status || 'Draft');
+  const handleYearChange = (newYear) => {
+    const yr = Number(newYear);
+    setSelectedYear(yr);
+    const validMonths = getAvailableMonthsForYear(yr);
+    if (!validMonths.includes(selectedMonth)) {
+      setSelectedMonth(validMonths[0]);
     }
   };
 
-  const fetchPayrolls = async (preserveId = null) => {
+  const syncOpenModals = (list, targetId, attId) => {
+    if (targetId) {
+      const found = list.find((item) => item._id === targetId);
+      if (found) {
+        setActiveRecord(found);
+        setIncentivesInput(found.incentives ?? 0);
+        setIncentiveNoteInput(found.incentiveNote || '');
+        setStatusInput(found.status || 'Draft');
+      }
+    }
+    if (attId) {
+      const foundAtt = list.find((item) => item._id === attId);
+      if (foundAtt) setAttendanceModalRecord(foundAtt);
+    }
+  };
+
+  const fetchPayrolls = async (preserveId = null, preserveAttId = null) => {
     setLoading(true);
     try {
       const res = await fetch(
@@ -87,7 +132,9 @@ export default function Payroll() {
       );
       if (res.ok) {
         const data = await res.json();
-        const list = Array.isArray(data) ? data : [];
+        const list = (Array.isArray(data) ? data : []).filter(
+          (item) => item.employee?.isActive !== false
+        );
         setPayrolls(list);
 
         const nextDrafts = {};
@@ -97,9 +144,7 @@ export default function Payroll() {
         });
         setSalaryDrafts(nextDrafts);
 
-        if (preserveId) {
-          syncActiveRecord(list, preserveId);
-        }
+        syncOpenModals(list, preserveId, preserveAttId);
       } else {
         const err = await res.json();
         showBanner('error', err.message || 'Failed to load payroll records.');
@@ -114,9 +159,164 @@ export default function Payroll() {
 
   useEffect(() => {
     if (userInfo?.token) {
-      fetchPayrolls(activeRecord?._id || null);
+      fetchPayrolls(activeRecord?._id || null, attendanceModalRecord?._id || null);
     }
   }, [selectedMonth, selectedYear, userInfo?.token]);
+
+  // Export single employee's Attendance Sheet + Salary Summary into CSV
+  const downloadEmployeePayrollCSV = (record) => {
+    const empName = record.employee?.name || userInfo?.name || 'Employee';
+    const empRole = record.employee?.role || userRole || '';
+    const escapeCSV = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+
+    const lines = [];
+    lines.push(['RAPTOR ERP - MONTHLY ATTENDANCE & SALARY STATEMENT'].map(escapeCSV).join(','));
+    lines.push(
+      ['Employee Name', 'Employee ID', 'Role', 'Month', 'Year', 'Payroll Status']
+        .map(escapeCSV)
+        .join(',')
+    );
+    lines.push(
+      [empName, record.employeeId, empRole, record.month, record.year, 'Approved']
+        .map(escapeCSV)
+        .join(',')
+    );
+    lines.push('');
+
+    // Salary Summary Section
+    lines.push(['SALARY BREAKDOWN (PER DAY = BASE / 30)'].map(escapeCSV).join(','));
+    lines.push(
+      [
+        'Base Salary (INR)',
+        'Per Day Rate (Base/30)',
+        '8h+ Days (8.5h+)',
+        'Normal Shift Days (8h-8.49h)',
+        'Half Days (0.5 Cut)',
+        'Approved Paid Leave',
+        'Net LWP Cut Days',
+        'LWP Deduction (INR)',
+        'Incentives (INR)',
+        'Approved Adjustments (INR)',
+        'Net Payable (INR)',
+      ]
+        .map(escapeCSV)
+        .join(',')
+    );
+    lines.push(
+      [
+        record.baseSalary,
+        Math.round(Number(record.baseSalary || 0) / 30),
+        record.presentDays,
+        record.normalShiftDays ?? 0,
+        record.halfDaysCount ?? 0,
+        record.approvedPaidLeaves,
+        record.lwpDays,
+        record.lwpDeduction,
+        record.incentives,
+        record.netAdjustments,
+        record.netPayable,
+      ]
+        .map(escapeCSV)
+        .join(',')
+    );
+    lines.push('');
+
+    // Daily Attendance Sheet Section
+    lines.push(['DAILY ATTENDANCE LOGS'].map(escapeCSV).join(','));
+    lines.push(
+      ['Date', 'Clock In', 'Clock Out', 'Worked Duration', 'Day Deduction', 'Status']
+        .map(escapeCSV)
+        .join(',')
+    );
+
+    const logs = record.dailyLogs || [];
+    if (logs.length > 0) {
+      logs.forEach((lg) => {
+        lines.push(
+          [
+            lg.date,
+            lg.clockInTime,
+            lg.clockOutTime,
+            lg.workedFormatted || `${lg.workedHours}h`,
+            lg.dayCut ? `${lg.dayCut} Day Cut` : '0 (Full Pay)',
+            lg.status,
+          ]
+            .map(escapeCSV)
+            .join(',')
+        );
+      });
+    } else {
+      lines.push(['No attendance logs recorded for this month'].map(escapeCSV).join(','));
+    }
+
+    // Adjustments Section
+    if ((record.dayAdjustments || []).length > 0) {
+      lines.push('');
+      lines.push(['PER-DAY ADJUSTMENTS'].map(escapeCSV).join(','));
+      lines.push(
+        ['Date', 'Type', 'Worked Hours', 'Amount (INR)', 'Reason', 'Approval Status']
+          .map(escapeCSV)
+          .join(',')
+      );
+      record.dayAdjustments.forEach((adj) => {
+        lines.push(
+          [
+            adj.date,
+            adj.adjustmentType,
+            adj.workedHours,
+            adj.amountAdjustment,
+            adj.reason,
+            adj.status,
+          ]
+            .map(escapeCSV)
+            .join(',')
+        );
+      });
+    }
+
+    const csvContent = '\uFEFF' + lines.join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const safeName = empName.replace(/[^a-zA-Z0-9_-]/g, '_');
+    link.href = url;
+    link.download = `${safeName}_${record.month}_${record.year}_Payroll_Attendance.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // Direct Approve Salary + Auto CSV Download
+  const handleDirectApproveSalary = async (record) => {
+    setOpenActionMenuId(null);
+    setSaving(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/payroll/${record._id}/manage`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ status: 'Approved' }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        const mergedRecord = { ...record, ...(data.payroll || {}), status: 'Approved' };
+        downloadEmployeePayrollCSV(mergedRecord);
+        showBanner(
+          'success',
+          `Salary approved for ${record.employee?.name || record.employeeId} and CSV statement downloaded.`
+        );
+        await fetchPayrolls(activeRecord?._id || null, attendanceModalRecord?._id || null);
+      } else {
+        showBanner('error', data.message || 'Failed to approve salary.');
+      }
+    } catch (err) {
+      console.error('Direct approve error:', err);
+      showBanner('error', 'Network error approving salary.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleSaveEmployeeBaseSalary = async (userId) => {
     const val = Number(salaryDrafts[userId]);
@@ -143,7 +343,7 @@ export default function Payroll() {
           'success',
           data.message || `Salary updated and ${selectedMonth} ${selectedYear} payroll recalculated.`
         );
-        await fetchPayrolls(activeRecord?._id || null);
+        await fetchPayrolls(activeRecord?._id || null, attendanceModalRecord?._id || null);
       } else {
         showBanner('error', data.message || 'Failed to update employee base salary.');
       }
@@ -156,6 +356,7 @@ export default function Payroll() {
   };
 
   const openPayrollDrawer = (record) => {
+    setOpenActionMenuId(null);
     setActiveRecord(record);
     setIncentivesInput(record.incentives ?? 0);
     setIncentiveNoteInput(record.incentiveNote || '');
@@ -186,7 +387,7 @@ export default function Payroll() {
       const data = await res.json();
       if (res.ok) {
         showBanner('success', 'Incentives and payroll status updated.');
-        await fetchPayrolls(activeRecord._id);
+        await fetchPayrolls(activeRecord._id, attendanceModalRecord?._id || null);
       } else {
         showBanner('error', data.message || 'Failed to update payroll.');
       }
@@ -215,7 +416,7 @@ export default function Payroll() {
         body: JSON.stringify({
           date: adjDate.trim(),
           workedHours: Number(adjWorkedHours || 0),
-          requiredHours: 8,
+          requiredHours: 8.5,
           adjustmentType: adjType,
           amountAdjustment: Number(adjAmount || 0),
           reason: adjReason.trim(),
@@ -229,7 +430,7 @@ export default function Payroll() {
         setAdjWorkedHours('');
         setAdjAmount('');
         setAdjReason('');
-        await fetchPayrolls(activeRecord._id);
+        await fetchPayrolls(activeRecord._id, attendanceModalRecord?._id || null);
       } else {
         showBanner('error', data.message || 'Failed to add adjustment.');
       }
@@ -265,7 +466,7 @@ export default function Payroll() {
       const data = await res.json();
       if (res.ok) {
         showBanner('success', `Adjustment ${status} and payout recalculated.`);
-        await fetchPayrolls(activeRecord._id);
+        await fetchPayrolls(activeRecord._id, attendanceModalRecord?._id || null);
       } else {
         showBanner('error', data.message || 'Failed to review adjustment.');
       }
@@ -293,7 +494,7 @@ export default function Payroll() {
       });
       if (res.ok) {
         setChatText('');
-        await fetchPayrolls(activeRecord._id);
+        await fetchPayrolls(activeRecord._id, attendanceModalRecord?._id || null);
       } else {
         const data = await res.json();
         showBanner('error', data.message || 'Failed to send message.');
@@ -306,28 +507,30 @@ export default function Payroll() {
     }
   };
 
+  const availableMonths = getAvailableMonthsForYear(selectedYear);
+
   return (
     <div className="w-full px-4 sm:px-6 lg:px-8 pb-12 pt-4 relative overflow-x-hidden">
-      {/* Header + Month/Year Filter */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
+      {/* Header + Top-Right Controls (Month, Year & Base Salary Setup Box) */}
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-6 gap-4">
         <div>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-[#084e8d] tracking-tight flex items-center gap-2">
             <Calculator size={26} /> Automated Payroll Engine
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            {isManagement
-              ? `Founder / Admin / Manager workspace: Set employee salaries and auto-calculate ${selectedMonth} ${selectedYear} payroll.`
-              : `Month-wise salary statement for ${selectedMonth} ${selectedYear} synced with attendance, leaves & adjustments.`}
+            Per-Day Rate = Base ÷ 30 • Half Day = 0.5d Cut • Absent = 1d Cut • Click employee for {selectedMonth}{' '}
+            {selectedYear} sheet.
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 w-full sm:w-auto">
+        {/* Top-Right Corner Control Box */}
+        <div className="flex flex-wrap items-center gap-2.5 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs w-full lg:w-auto justify-end">
           <select
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
-            className="px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs sm:text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-[#084e8d]/30"
+            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-[#084e8d]/30"
           >
-            {MONTHS.map((m) => (
+            {availableMonths.map((m) => (
               <option key={m} value={m}>
                 {m}
               </option>
@@ -336,15 +539,25 @@ export default function Payroll() {
 
           <select
             value={selectedYear}
-            onChange={(e) => setSelectedYear(Number(e.target.value))}
-            className="px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs sm:text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-[#084e8d]/30"
+            onChange={(e) => handleYearChange(e.target.value)}
+            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-[#084e8d]/30"
           >
-            {[2025, 2026, 2027].map((yr) => (
+            {[2026, 2027].map((yr) => (
               <option key={yr} value={yr}>
                 {yr}
               </option>
             ))}
           </select>
+
+          {isManagement && (
+            <button
+              type="button"
+              onClick={() => setSalarySetupOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white rounded-xl text-xs sm:text-sm font-bold shadow-xs transition-colors cursor-pointer"
+            >
+              <Wallet size={15} /> Base Salary Setup
+            </button>
+          )}
         </div>
       </div>
 
@@ -367,116 +580,32 @@ export default function Payroll() {
         </div>
       )}
 
-      {/* Founder / Admin Base Salary Setup Dashboard */}
-      {isManagement && (
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 mb-7">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 mb-4 border-b border-slate-100">
-            <div className="flex items-center gap-2.5">
-              <div className="bg-[#084e8d]/10 p-2 rounded-lg text-[#084e8d]">
-                <Wallet size={20} />
-              </div>
-              <div>
-                <h3 className="text-base sm:text-lg font-bold text-slate-800">
-                  Employee Base Salary Setup ({selectedMonth} {selectedYear})
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Enter base salary next to each employee; {selectedMonth} {selectedYear} payout recalculates automatically from attendance & leaves.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <table className="min-w-full divide-y divide-slate-200 text-sm">
-              <thead className="bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                    Employee
-                  </th>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                    Role & ID
-                  </th>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                    Base Salary (₹ / Month)
-                  </th>
-                  <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                    Auto {selectedMonth} Net Payout
-                  </th>
-                  <th className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                    Save Salary
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
-                {payrolls.map((item) => {
-                  const uid = item.employee?._id || item.employee;
-                  return (
-                    <tr key={`sal-${item._id}`} className="hover:bg-slate-50/60">
-                      <td className="px-4 py-3 whitespace-nowrap font-bold text-slate-800 text-xs sm:text-sm">
-                        {item.employee?.name || 'Employee'}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-xs text-slate-500">
-                        {item.employee?.role} • {item.employeeId}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <input
-                          type="number"
-                          min="0"
-                          value={salaryDrafts[uid] ?? item.baseSalary ?? 25000}
-                          onChange={(e) =>
-                            setSalaryDrafts((prev) => ({ ...prev, [uid]: e.target.value }))
-                          }
-                          className="w-36 sm:w-44 px-3 py-1.5 border border-slate-300 rounded-lg text-xs sm:text-sm font-bold text-slate-800 focus:ring-2 focus:ring-[#084e8d]/30 outline-none"
-                        />
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap font-extrabold text-[#084e8d] text-xs sm:text-sm">
-                        {formatINR(item.netPayable)}
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-right">
-                        <button
-                          type="button"
-                          disabled={savingSalaryUserId === uid}
-                          onClick={() => handleSaveEmployeeBaseSalary(uid)}
-                          className="px-3.5 py-1.5 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-lg transition-colors cursor-pointer disabled:opacity-60"
-                        >
-                          {savingSalaryUserId === uid ? 'Saving...' : 'Save & Recalculate'}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
       {/* Automated Monthly Payroll Ledger */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-visible">
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-[#084e8d] text-white">
               <tr>
                 <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                  Employee
+                  Employee (Click for Sheet)
                 </th>
                 <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                  8h+ Days / &lt;8h / Leave
+                  8h+ / Normal / Half &amp; Short
                 </th>
                 <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                  Base Salary
+                  Base Salary (÷30)
                 </th>
                 <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                   Incentives
                 </th>
                 <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                  LWP / Adj
+                  LWP Cut / Adj
                 </th>
                 <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                   Net Payout
                 </th>
                 <th className="px-4 py-3.5 text-right text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                  Adjust & Chat
+                  Action
                 </th>
               </tr>
             </thead>
@@ -489,68 +618,141 @@ export default function Payroll() {
                   </td>
                 </tr>
               ) : payrolls.length > 0 ? (
-                payrolls.map((row) => (
-                  <tr key={row._id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="px-4 py-4 whitespace-nowrap">
-                      <div className="flex flex-col">
-                        <span className="font-bold text-slate-800 text-xs sm:text-sm">
-                          {row.employee?.name || userInfo?.name}
-                        </span>
-                        <span className="text-[11px] text-slate-500">
-                          {row.employeeId} ({row.employee?.role || userRole})
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-4 whitespace-nowrap text-xs">
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-bold text-emerald-700">8h+ Days: {row.presentDays}</span>
-                        <span className="text-amber-700 font-medium">&lt;8h Days: {row.underEightHourDays}</span>
-                        <span className="text-blue-700 font-medium">Paid Leave: {row.approvedPaidLeaves}/1</span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-4 whitespace-nowrap font-semibold text-slate-800">
-                      {formatINR(row.baseSalary)}
-                    </td>
-                    <td className="px-4 py-4 whitespace-nowrap font-bold text-emerald-600">
-                      + {formatINR(row.incentives)}
-                    </td>
-                    <td className="px-4 py-4 whitespace-nowrap text-xs">
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-bold text-[#e9272e]">
-                          LWP: - {formatINR(row.lwpDeduction)} ({row.lwpDays}d)
-                        </span>
-                        <span className="font-semibold text-[#084e8d]">
-                          Adj: {row.netAdjustments >= 0 ? '+' : ''}
-                          {formatINR(row.netAdjustments)}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-4 whitespace-nowrap">
-                      <div className="flex flex-col">
-                        <span className="font-extrabold text-[#084e8d] text-sm sm:text-base">
-                          {formatINR(row.netPayable)}
-                        </span>
-                        <span className="text-[10px] uppercase font-bold text-slate-500">
-                          {row.status}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-4 whitespace-nowrap text-right">
-                      <button
-                        type="button"
-                        onClick={() => openPayrollDrawer(row)}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-xl shadow-sm transition-colors cursor-pointer"
+                payrolls.map((row) => {
+                  const perDay = Math.round(Number(row.baseSalary || 0) / 30);
+                  return (
+                    <tr
+                      key={row._id}
+                      onClick={() => setAttendanceModalRecord(row)}
+                      className="hover:bg-blue-50/40 transition-colors cursor-pointer"
+                    >
+                      <td className="px-4 py-4 whitespace-nowrap">
+                        <div className="flex flex-col">
+                          <span className="font-bold text-[#084e8d] underline decoration-[#084e8d]/30 underline-offset-2 text-xs sm:text-sm">
+                            {row.employee?.name || userInfo?.name}
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            {row.employeeId} ({row.employee?.role || userRole})
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-4 whitespace-nowrap text-xs">
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-bold text-emerald-700">
+                            8h+ (8.5h+): {row.presentDays}d
+                          </span>
+                          <span className="font-semibold text-slate-700">
+                            Normal (8h–8.49h): {row.normalShiftDays ?? 0}d
+                          </span>
+                          <span className="text-red-600 font-bold">
+                            Half/Short: {row.underEightHourDays}d (Half: {row.halfDaysCount ?? 0}d) • Leave:{' '}
+                            {row.approvedPaidLeaves}/1
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-4 whitespace-nowrap">
+                        <div className="flex flex-col">
+                          <span className="font-semibold text-slate-800">{formatINR(row.baseSalary)}</span>
+                          <span className="text-[11px] text-slate-500">{formatINR(perDay)} / day</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-4 whitespace-nowrap font-bold text-emerald-600">
+                        + {formatINR(row.incentives)}
+                      </td>
+                      <td className="px-4 py-4 whitespace-nowrap text-xs">
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-bold text-[#e9272e]">
+                            LWP: - {formatINR(row.lwpDeduction)} ({row.lwpDays}d)
+                          </span>
+                          <span className="font-semibold text-[#084e8d]">
+                            Adj: {row.netAdjustments >= 0 ? '+' : ''}
+                            {formatINR(row.netAdjustments)}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-4 whitespace-nowrap">
+                        <div className="flex flex-col">
+                          <span className="font-extrabold text-[#084e8d] text-sm sm:text-base">
+                            {formatINR(row.netPayable)}
+                          </span>
+                          <span
+                            className={`text-[10px] uppercase font-bold ${
+                              row.status === 'Approved' || row.status === 'Paid'
+                                ? 'text-emerald-600'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {row.status}
+                          </span>
+                        </div>
+                      </td>
+                      <td
+                        className="px-4 py-4 whitespace-nowrap text-right relative"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <SlidersHorizontal size={14} />
-                        {isManagement ? 'Adjust & Approve' : 'Request Adj / Chat'}
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                        {isManagement ? (
+                          <div className="inline-block relative text-left">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenActionMenuId((prev) => (prev === row._id ? null : row._id))
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-xl shadow-sm transition-colors cursor-pointer"
+                            >
+                              <SlidersHorizontal size={14} />
+                              Adjust & Approve
+                              <ChevronDown size={13} />
+                            </button>
+
+                            {openActionMenuId === row._id && (
+                              <div className="absolute right-0 mt-2 w-56 rounded-xl bg-white shadow-xl border border-slate-200 z-40 py-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDirectApproveSalary(row)}
+                                  className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer"
+                                >
+                                  <CheckCircle2 size={15} />
+                                  <div>
+                                    <div>Approve Salary</div>
+                                    <div className="text-[10px] font-normal text-slate-500">
+                                      Approve & download .csv
+                                    </div>
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openPayrollDrawer(row)}
+                                  className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-[#084e8d] hover:bg-blue-50 flex items-center gap-2 border-t border-slate-100 cursor-pointer"
+                                >
+                                  <SlidersHorizontal size={15} />
+                                  <div>
+                                    <div>Adjust & Approve</div>
+                                    <div className="text-[10px] font-normal text-slate-500">
+                                      Incentives, day adj & chat
+                                    </div>
+                                  </div>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openPayrollDrawer(row)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-xl shadow-sm transition-colors cursor-pointer"
+                          >
+                            <SlidersHorizontal size={14} />
+                            Request Adj / Chat
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               ) : (
                 <tr>
                   <td colSpan="7" className="px-6 py-10 text-center text-xs sm:text-sm text-slate-500">
-                    No payroll records found for {selectedMonth} {selectedYear}.
+                    Payroll starts from Dec 2026. No records found for {selectedMonth} {selectedYear}.
                   </td>
                 </tr>
               )}
@@ -559,9 +761,264 @@ export default function Payroll() {
         </div>
       </div>
 
+      {/* TOP-RIGHT MODAL: Base Salary Setup */}
+      {isManagement && salarySetupOpen && (
+        <div className="fixed inset-0 z-[75] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[88vh] overflow-y-auto p-4 sm:p-6 relative">
+            <button
+              type="button"
+              onClick={() => setSalarySetupOpen(false)}
+              className="absolute top-4 right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+            >
+              <X size={18} />
+            </button>
+
+            <div className="flex items-center gap-2.5 pb-4 mb-4 border-b border-slate-100 pr-10">
+              <div className="bg-[#084e8d]/10 p-2 rounded-lg text-[#084e8d]">
+                <Wallet size={20} />
+              </div>
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-800">
+                  Base Salary Setup ({selectedMonth} {selectedYear})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Per-day deduction is calculated as Base Salary ÷ 30. Only active employees are listed.
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="min-w-full divide-y divide-slate-200 text-sm">
+                <thead className="bg-slate-50 text-slate-600">
+                  <tr>
+                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider">
+                      Employee
+                    </th>
+                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider">
+                      Base Salary (₹ / Month)
+                    </th>
+                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider">
+                      Per Day (÷30) &amp; Net
+                    </th>
+                    <th className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider">
+                      Save
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {payrolls.map((item) => {
+                    const uid = item.employee?._id || item.employee;
+                    const draftVal = Number(salaryDrafts[uid] ?? item.baseSalary ?? 25000);
+                    return (
+                      <tr key={`modal-sal-${item._id}`} className="hover:bg-slate-50/60">
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="font-bold text-slate-800 text-xs sm:text-sm">
+                            {item.employee?.name || 'Employee'}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {item.employee?.role} • {item.employeeId}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <input
+                            type="number"
+                            min="0"
+                            value={salaryDrafts[uid] ?? item.baseSalary ?? 25000}
+                            onChange={(e) =>
+                              setSalaryDrafts((prev) => ({ ...prev, [uid]: e.target.value }))
+                            }
+                            className="w-36 px-3 py-1.5 border border-slate-300 rounded-lg text-xs sm:text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-[#084e8d]/30"
+                          />
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-xs">
+                          <div className="font-bold text-slate-700">
+                            {formatINR(Math.round(draftVal / 30))} / day
+                          </div>
+                          <div className="font-extrabold text-[#084e8d]">
+                            Net: {formatINR(item.netPayable)}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap text-right">
+                          <button
+                            type="button"
+                            disabled={savingSalaryUserId === uid}
+                            onClick={() => handleSaveEmployeeBaseSalary(uid)}
+                            className="px-3.5 py-1.5 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-lg cursor-pointer disabled:opacity-60"
+                          >
+                            {savingSalaryUserId === uid ? 'Saving...' : 'Save'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EMPLOYEE ATTENDANCE SHEET & SALARY BREAKDOWN WINDOW */}
+      {attendanceModalRecord && (
+        <div className="fixed inset-0 z-[72] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 relative my-auto">
+            <button
+              type="button"
+              onClick={() => setAttendanceModalRecord(null)}
+              className="absolute top-4 right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+            >
+              <X size={18} />
+            </button>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 pr-10">
+              <div>
+                <h3 className="text-lg sm:text-xl font-extrabold text-[#084e8d] flex items-center gap-2">
+                  <CalendarDays size={20} />
+                  {attendanceModalRecord.employee?.name || userInfo?.name} — {attendanceModalRecord.month}{' '}
+                  {attendanceModalRecord.year} Attendance Sheet
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  ID: {attendanceModalRecord.employeeId} • Rate:{' '}
+                  {formatINR(Math.round(Number(attendanceModalRecord.baseSalary || 0) / 30))}/day (Base ÷ 30)
+                  • Net:{' '}
+                  <strong className="text-[#084e8d]">
+                    {formatINR(attendanceModalRecord.netPayable)}
+                  </strong>
+                </p>
+              </div>
+
+              {isManagement && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => downloadEmployeePayrollCSV(attendanceModalRecord)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    <Download size={14} /> Download .CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDirectApproveSalary(attendanceModalRecord)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    <CheckCircle2 size={14} /> Approve & Download CSV
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Color-Coded Summary Pills */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 my-4">
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                <div className="text-[11px] font-bold text-emerald-700 uppercase">8h+ (8.5h+) Days</div>
+                <div className="text-xl font-extrabold text-emerald-800 mt-0.5">
+                  {attendanceModalRecord.presentDays} Days
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-100 border border-slate-200">
+                <div className="text-[11px] font-bold text-slate-700 uppercase">Normal (8h–8.49h)</div>
+                <div className="text-xl font-extrabold text-slate-800 mt-0.5">
+                  {attendanceModalRecord.normalShiftDays ?? 0} Days
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                <div className="text-[11px] font-bold text-amber-700 uppercase">Half Days (0.5 Cut)</div>
+                <div className="text-xl font-extrabold text-amber-800 mt-0.5">
+                  {attendanceModalRecord.halfDaysCount ?? 0} Days
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200">
+                <div className="text-[11px] font-bold text-red-700 uppercase">LWP Cut ({attendanceModalRecord.lwpDays}d)</div>
+                <div className="text-xl font-extrabold text-red-800 mt-0.5">
+                  - {formatINR(attendanceModalRecord.lwpDeduction)}
+                </div>
+              </div>
+            </div>
+
+            {/* Monthly Attendance Table */}
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
+                <thead className="bg-slate-100 text-slate-700">
+                  <tr>
+                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase">Date</th>
+                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase">Clock In</th>
+                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase">Clock Out</th>
+                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase">Worked Time</th>
+                    <th className="px-4 py-3 text-right text-[11px] font-bold uppercase">Shift / Deduction</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {(attendanceModalRecord.dailyLogs || []).length > 0 ? (
+                    attendanceModalRecord.dailyLogs.map((log, i) => {
+                      const bucket = getBucketCategory(log);
+                      const isFull = bucket === 'full';
+                      const isNormal = bucket === 'normal';
+                      const isHalf = bucket === 'half';
+                      return (
+                        <tr
+                          key={log._id || i}
+                          className={
+                            isFull
+                              ? 'bg-emerald-50/50'
+                              : isNormal
+                              ? 'bg-white'
+                              : isHalf
+                              ? 'bg-amber-50/60'
+                              : 'bg-red-50/60'
+                          }
+                        >
+                          <td className="px-4 py-2.5 font-bold text-slate-800 whitespace-nowrap">
+                            {log.date}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-700 whitespace-nowrap">
+                            {log.clockInTime}
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-700 whitespace-nowrap">
+                            {log.clockOutTime}
+                          </td>
+                          <td className="px-4 py-2.5 font-bold text-slate-800 whitespace-nowrap">
+                            {log.workedFormatted}
+                          </td>
+                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                            {isFull ? (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 uppercase">
+                                8h+ (8.5h+ Qualified)
+                              </span>
+                            ) : isNormal ? (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 uppercase">
+                                Normal ({log.status})
+                              </span>
+                            ) : isHalf ? (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 uppercase">
+                                Half Day • 0.5d Cut ({log.status})
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-100 text-red-700 uppercase">
+                                1d Cut ({log.status})
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan="5" className="px-4 py-8 text-center text-xs text-slate-500">
+                        No attendance entries recorded for {attendanceModalRecord.month}{' '}
+                        {attendanceModalRecord.year}.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Per-Day Adjustment + Incentives + Two-Way Message Drawer/Modal */}
       {activeRecord && (
-        <div className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+        <div className="fixed inset-0 z-[74] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 relative my-auto">
             <button
               type="button"
@@ -576,8 +1033,9 @@ export default function Payroll() {
                 {activeRecord.employee?.name || userInfo?.name} — {activeRecord.month} {activeRecord.year}
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Employee ID: {activeRecord.employeeId} • Base: {formatINR(activeRecord.baseSalary)} • Net
-                Payable: <strong className="text-[#084e8d]">{formatINR(activeRecord.netPayable)}</strong>
+                Employee ID: {activeRecord.employeeId} • Base: {formatINR(activeRecord.baseSalary)} (
+                {formatINR(Math.round(Number(activeRecord.baseSalary || 0) / 30))}/day) • Net Payable:{' '}
+                <strong className="text-[#084e8d]">{formatINR(activeRecord.netPayable)}</strong>
               </p>
             </div>
 
@@ -666,14 +1124,14 @@ export default function Payroll() {
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Worked Hours (8h req)
+                        Worked Hours (8.5h for 8h+)
                       </label>
                       <input
                         type="number"
                         step="0.25"
                         value={adjWorkedHours}
                         onChange={(e) => setAdjWorkedHours(e.target.value)}
-                        placeholder="e.g., 6.5 or 9.5"
+                        placeholder="e.g., 8.2 or 9.0"
                         className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
                       />
                     </div>
@@ -702,7 +1160,7 @@ export default function Payroll() {
                         type="number"
                         value={adjAmount}
                         onChange={(e) => setAdjAmount(e.target.value)}
-                        placeholder="+800 or -800"
+                        placeholder="+833 or -833"
                         className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
                       />
                     </div>

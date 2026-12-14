@@ -14,7 +14,7 @@ const dayAdjustmentSchema = new mongoose.Schema(
   {
     date: { type: String, required: true }, // e.g., "12 Dec 2026"
     workedHours: { type: Number, default: 0 },
-    requiredHours: { type: Number, default: 8 },
+    requiredHours: { type: Number, default: 8.5 },
     adjustmentType: {
       type: String,
       enum: ['Full Day Credit', 'Extra Hours Offset', 'Founder Waiver', 'LWP Deduction'],
@@ -69,11 +69,15 @@ const payrollSchema = new mongoose.Schema(
       default: 26,
     },
     presentDays: {
-      type: Number,
+      type: Number, // >= 8.5 hours (8h+ count)
+      default: 0,
+    },
+    normalShiftDays: {
+      type: Number, // 8.0 to 8.49 hours (e.g., 8h 10m)
       default: 0,
     },
     underEightHourDays: {
-      type: Number,
+      type: Number, // < 8.0 hours (Red)
       default: 0,
     },
     approvedPaidLeaves: {
