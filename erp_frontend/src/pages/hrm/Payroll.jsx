@@ -4,6 +4,7 @@ import {
   SlidersHorizontal,
   CheckCircle2,
   XCircle,
+  Trash2,
   X,
   Loader2,
   Clock,
@@ -36,13 +37,14 @@ const formatDatePickerToLabel = (isoDate) => {
 };
 
 const getBucketCategory = (log) => {
-  if (log.bucket) return log.bucket;
   const st = (log.status || '').toLowerCase();
   if (st.includes('paid leave')) return 'paid_leave';
   if (st === 'absent') return 'absent';
   const hrs = Number(log.workedHours || 0);
   if (st.includes('half') || (hrs >= 3.75 && hrs <= 4.75)) return 'half';
   if (hrs >= 8.5) return 'eight_plus';
+  if (hrs > 0 && hrs < 8.0) return 'less_than_8';
+  if (log.bucket && log.bucket !== 'short') return log.bucket;
   return 'normal';
 };
 
@@ -506,6 +508,33 @@ export default function Payroll() {
     }
   };
 
+  const handleDeleteAdjustment = async (adjId) => {
+    if (!activeRecord) return;
+    setSaving(true);
+    setBanner(null);
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/payroll/${activeRecord._id}/day-adjustment/${adjId}`,
+        {
+          method: 'DELETE',
+          headers: getAuthHeaders(),
+        }
+      );
+      const data = await res.json();
+      if (res.ok) {
+        showBanner('success', 'Adjustment deleted and salary updated.');
+        await fetchPayrolls(activeRecord._id, attendanceModalRecord?._id || null);
+      } else {
+        showBanner('error', data.message || 'Failed to delete adjustment.');
+      }
+    } catch (err) {
+      console.error('Delete adjustment error:', err);
+      showBanner('error', 'Network error deleting adjustment.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const availableMonths = getAvailableMonthsForYear(selectedYear);
 
   return (
@@ -964,6 +993,8 @@ export default function Payroll() {
                               ? 'bg-orange-50/60'
                               : bucket === 'absent'
                               ? 'bg-red-50/60'
+                              : bucket === 'less_than_8'
+                              ? 'bg-amber-50/50'
                               : 'bg-white'
                           }
                         >
@@ -995,6 +1026,10 @@ export default function Payroll() {
                             ) : bucket === 'absent' ? (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-100 text-red-700 uppercase">
                                 Absent
+                              </span>
+                            ) : bucket === 'less_than_8' ? (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 uppercase">
+                                Less than 8 hour
                               </span>
                             ) : (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 uppercase">
@@ -1220,7 +1255,7 @@ export default function Payroll() {
                 )}
               </div>
 
-              {/* Right Column: Adjustment Requests, Founder Reply & Approve / Reject */}
+              {/* Right Column: Adjustment Requests, Founder Reply, Approve/Reject & Delete */}
               <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4 h-fit max-h-[520px] overflow-y-auto">
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] pb-2 border-b border-slate-200">
                   Adjustment Requests ({activeRecord.dayAdjustments?.length || 0})
@@ -1236,21 +1271,36 @@ export default function Payroll() {
                         <span className="font-bold text-slate-800">
                           {adj.date} • {adj.adjustmentType}
                         </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                            adj.status === 'Approved'
-                              ? 'bg-green-100 text-green-800'
-                              : adj.status === 'Rejected'
-                              ? 'bg-red-100 text-red-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {adj.status}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              adj.status === 'Approved'
+                                ? 'bg-green-100 text-green-800'
+                                : adj.status === 'Rejected'
+                                ? 'bg-red-100 text-red-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {adj.status}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleDeleteAdjustment(adj._id)}
+                            title="Delete"
+                            className="p-1 text-red-600 hover:text-white hover:bg-red-600 border border-red-200 rounded-md transition-colors cursor-pointer"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
                       </div>
 
                       {Number(adj.amountAdjustment || 0) !== 0 && (
-                        <div className="font-bold text-slate-700">
+                        <div
+                          className={`font-bold ${
+                            Number(adj.amountAdjustment) < 0 ? 'text-red-600' : 'text-emerald-700'
+                          }`}
+                        >
                           Amount: {adj.amountAdjustment >= 0 ? '+' : ''}
                           {formatINR(adj.amountAdjustment)}
                         </div>

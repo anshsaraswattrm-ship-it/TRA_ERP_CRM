@@ -405,13 +405,17 @@ const addDayAdjustment = async (req, res) => {
     }
 
     const autoStatus = isManagementRole(req.user.role) && req.body.autoApprove ? 'Approved' : 'Pending';
+    let normalizedAmount = Number(amountAdjustment || 0);
+    if (adjustmentType === 'LWP Deduction' && normalizedAmount > 0) {
+      normalizedAmount = -normalizedAmount;
+    }
 
     payroll.dayAdjustments.push({
       date,
       workedHours: Number(workedHours || 0),
       requiredHours: Number(requiredHours || EIGHT_PLUS_THRESHOLD),
       adjustmentType: adjustmentType || 'Full Day Credit',
-      amountAdjustment: Number(amountAdjustment || 0),
+      amountAdjustment: normalizedAmount,
       reason,
       status: autoStatus,
       messages: [
@@ -484,6 +488,39 @@ const reviewDayAdjustment = async (req, res) => {
   }
 };
 
+// DELETE /api/payroll/:id/day-adjustment/:adjId
+const deleteDayAdjustment = async (req, res) => {
+  try {
+    const payroll = await Payroll.findById(req.params.id).populate('employee', 'name employeeId role email baseSalary');
+    if (!payroll) {
+      return res.status(404).json({ message: 'Payroll record not found.' });
+    }
+
+    const isOwner = payroll.employee._id.toString() === req.user._id.toString();
+    if (!isOwner && !isManagementRole(req.user.role)) {
+      return res.status(403).json({ message: 'Not authorized to delete this adjustment.' });
+    }
+
+    const adj = payroll.dayAdjustments.id(req.params.adjId);
+    if (!adj) {
+      return res.status(404).json({ message: 'Adjustment entry not found.' });
+    }
+
+    adj.deleteOne();
+
+    const synced = await buildOrSyncPayrollForUser(
+      payroll.employee,
+      payroll.month,
+      payroll.year,
+      payroll
+    );
+
+    res.json({ message: 'Adjustment deleted.', payroll: synced });
+  } catch (error) {
+    res.status(500).json({ message: 'Server error deleting adjustment', error: error.message });
+  }
+};
+
 const postPayrollMessage = async (req, res) => {
   try {
     const { text, adjId, dayDate } = req.body;
@@ -536,5 +573,6 @@ module.exports = {
   updateEmployeeBaseSalary,
   addDayAdjustment,
   reviewDayAdjustment,
+  deleteDayAdjustment,
   postPayrollMessage,
 };
