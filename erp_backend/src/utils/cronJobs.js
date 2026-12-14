@@ -19,8 +19,9 @@ const startAttendanceCron = () => {
       const today = getFormattedDate();
       console.log(`[CRON JOB] Running Auto-Absent Check for: ${today}`);
 
-      // ✅ EXCLUDE ROLES: Super Admin, Founder, aur Receptionist ko absent mark nahi karna hai
+      // ✅ EXCLUDE ROLES & DEACTIVATED ACCOUNTS: Only active eligible employees
       const allEmployees = await User.find({ 
+        isActive: { $ne: false },
         role: { $nin: ['Super Admin', 'Founder and Director', 'Receptionist'] } 
       });
 

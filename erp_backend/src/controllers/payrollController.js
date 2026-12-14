@@ -135,6 +135,7 @@ const getPayrolls = async (req, res) => {
     const canViewAll = isManagementRole(req.user.role);
 
     if (canViewAll) {
+      // Only active employees are eligible for payroll
       const users = await User.find({ isActive: true, role: { $ne: 'Super Admin' } }).select(
         'name employeeId role email baseSalary'
       );
@@ -148,6 +149,9 @@ const getPayrolls = async (req, res) => {
 
       return res.json(results);
     } else {
+      if (req.user.isActive === false) {
+        return res.json([]);
+      }
       const existing = await Payroll.findOne({ employee: req.user._id, month, year });
       const synced = await buildOrSyncPayrollForUser(req.user, month, year, existing);
       return res.json([synced]);
@@ -173,6 +177,10 @@ const updateEmployeeBaseSalary = async (req, res) => {
     const targetUser = await User.findById(req.params.userId);
     if (!targetUser) {
       return res.status(404).json({ message: 'Employee not found.' });
+    }
+
+    if (targetUser.isActive === false) {
+      return res.status(400).json({ message: 'Cannot configure payroll for a deactivated employee.' });
     }
 
     targetUser.baseSalary = numericSalary;

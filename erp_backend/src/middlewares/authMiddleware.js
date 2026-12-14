@@ -15,6 +15,12 @@ const protect = async (req, res, next) => {
         return res.status(401).json({ message: 'Not authorized, user not found' });
       }
 
+      if (req.user.isActive === false) {
+        return res.status(403).json({
+          message: `Account deactivated${req.user.lastWorkingDay ? ` (Last Working Day: ${req.user.lastWorkingDay})` : ''}.`,
+        });
+      }
+
       return next(); // Yahan strictly return next()
     } catch (error) {
       console.error("Token verification failed:", error.message);

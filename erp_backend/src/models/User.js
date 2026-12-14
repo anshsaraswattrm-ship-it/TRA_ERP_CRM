@@ -39,6 +39,14 @@ const userSchema = new mongoose.Schema(
     isActive: {
       type: Boolean,
       default: true,
+    },
+    lastWorkingDay: {
+      type: String, // e.g., "2026-12-14" or "14 Dec 2026"
+      default: null,
+    },
+    deactivatedAt: {
+      type: Date,
+      default: null,
     }
   },
   { timestamps: true }

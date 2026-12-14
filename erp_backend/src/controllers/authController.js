@@ -34,8 +34,10 @@ const loginUser = async (req, res) => {
     const user = await User.findOne({ employeeId });
 
     if (user && (await user.matchPassword(password))) {
-      if (!user.isActive) {
-        return res.status(401).json({ message: 'Your account has been deactivated.' });
+      if (user.isActive === false) {
+        return res.status(401).json({
+          message: `Your account has been deactivated${user.lastWorkingDay ? ` (Last Working Day: ${user.lastWorkingDay})` : ''}.`,
+        });
       }
 
       res.json({
@@ -121,7 +123,7 @@ const deleteUser = async (req, res) => {
   }
 };
 
-// @desc    Update user details
+// @desc    Update user details (including Last Working Day & Deactivation)
 // @route   PUT /api/auth/users/:id
 const updateUser = async (req, res) => {
   try {
@@ -136,6 +138,20 @@ const updateUser = async (req, res) => {
       user.name = req.body.name || user.name;
       user.email = req.body.email || user.email;
       user.role = req.body.role || user.role;
+
+      if (typeof req.body.isActive === 'boolean') {
+        user.isActive = req.body.isActive;
+        if (!req.body.isActive) {
+          user.deactivatedAt = user.deactivatedAt || new Date();
+        } else {
+          user.deactivatedAt = null;
+          user.lastWorkingDay = null;
+        }
+      }
+
+      if (req.body.lastWorkingDay !== undefined) {
+        user.lastWorkingDay = req.body.lastWorkingDay || null;
+      }
       
       if (req.body.password) {
         user.password = req.body.password;
@@ -148,7 +164,9 @@ const updateUser = async (req, res) => {
         employeeId: updatedUser.employeeId,
         name: updatedUser.name,
         role: updatedUser.role,
-        email: updatedUser.email
+        email: updatedUser.email,
+        isActive: updatedUser.isActive,
+        lastWorkingDay: updatedUser.lastWorkingDay,
       });
     } else {
       res.status(404).json({ message: 'User not found' });

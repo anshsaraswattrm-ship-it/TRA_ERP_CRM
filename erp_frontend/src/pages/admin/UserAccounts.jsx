@@ -1,12 +1,11 @@
 import { useState, useEffect } from 'react';
-import { UserPlus, Users, Key, Mail, Trash2, ShieldCheck, User, Loader2, CheckCircle, AlertCircle, AlertTriangle, Edit2, X } from 'lucide-react';
+import { UserPlus, Users, Key, Mail, Trash2, ShieldCheck, User, Loader2, CheckCircle, AlertCircle, AlertTriangle, Edit2, X, UserX, RotateCcw } from 'lucide-react';
 
 export default function UserAccounts() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('');
   const [password, setPassword] = useState('');
-  // ✅ Changed generatedId state to manual employeeId state
   const [employeeIdInput, setEmployeeIdInput] = useState('');
   
   const [loading, setLoading] = useState(false);
@@ -16,6 +15,9 @@ export default function UserAccounts() {
   // Popups & Modals
   const [popup, setPopup] = useState({ show: false, type: '', message: '', onConfirm: null });
   const [editModal, setEditModal] = useState({ show: false, user: null });
+  const [deactivateModal, setDeactivateModal] = useState({ show: false, user: null });
+  const [lastWorkingDayInput, setLastWorkingDayInput] = useState('');
+  const [isDeactivating, setIsDeactivating] = useState(false);
 
   // Edit Form States
   const [editName, setEditName] = useState('');
@@ -55,7 +57,6 @@ export default function UserAccounts() {
 
     try {
       const userInfo = JSON.parse(localStorage.getItem('userInfo'));
-      // ✅ Sending the manually entered employee ID
       const payload = { employeeId: employeeIdInput, name, email, password, role };
       const response = await fetch('https://tra-erp-crm.onrender.com/api/auth/create-employee', {
         method: 'POST',
@@ -124,6 +125,76 @@ export default function UserAccounts() {
     }
   };
 
+  const openDeactivateModal = (user) => {
+    if (user.role === 'Super Admin') {
+      showPopup('error', "Action Denied! Master Super Admin cannot be deactivated.");
+      return;
+    }
+    setDeactivateModal({ show: true, user });
+    setLastWorkingDayInput(user.lastWorkingDay || '');
+  };
+
+  const handleConfirmDeactivate = async (e) => {
+    e.preventDefault();
+    if (!deactivateModal.user || !lastWorkingDayInput) return;
+
+    setIsDeactivating(true);
+    try {
+      const userInfo = JSON.parse(localStorage.getItem('userInfo'));
+      const response = await fetch(`https://tra-erp-crm.onrender.com/api/auth/users/${deactivateModal.user._id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userInfo?.token}`
+        },
+        body: JSON.stringify({
+          isActive: false,
+          lastWorkingDay: lastWorkingDayInput,
+        }),
+      });
+      const data = await response.json();
+
+      if (response.ok) {
+        setDeactivateModal({ show: false, user: null });
+        setLastWorkingDayInput('');
+        showPopup('success', `${data.employeeId} deactivated (LWD: ${data.lastWorkingDay}). ID remains reserved.`);
+        fetchUsers();
+      } else {
+        showPopup('error', data.message || 'Failed to deactivate account.');
+      }
+    } catch (error) {
+      showPopup('error', "Server error while deactivating account.");
+    } finally {
+      setIsDeactivating(false);
+    }
+  };
+
+  const handleReactivateUser = async (user) => {
+    try {
+      const userInfo = JSON.parse(localStorage.getItem('userInfo'));
+      const response = await fetch(`https://tra-erp-crm.onrender.com/api/auth/users/${user._id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userInfo?.token}`
+        },
+        body: JSON.stringify({
+          isActive: true,
+          lastWorkingDay: null,
+        }),
+      });
+      if (response.ok) {
+        showPopup('success', `${user.employeeId} account reactivated.`);
+        fetchUsers();
+      } else {
+        const data = await response.json();
+        showPopup('error', data.message || 'Failed to reactivate user.');
+      }
+    } catch (error) {
+      showPopup('error', "Error connecting to server.");
+    }
+  };
+
   const handleDeleteClick = (dbId, userRole) => {
     if(userRole === 'Super Admin') {
       showPopup('error', "Action Denied! Cannot delete the Master System Admin.");
@@ -171,6 +242,58 @@ export default function UserAccounts() {
                 <button onClick={() => setPopup({ show: false })} className="w-full px-4 py-2.5 bg-[#084e8d] text-white rounded-lg text-sm font-semibold hover:bg-[#063a6b]">Acknowledge</button>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* DEACTIVATE & LAST WORKING DAY MODAL */}
+      {deactivateModal.show && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div className="bg-amber-600 px-6 py-4 flex items-center justify-between">
+              <h3 className="text-white font-bold tracking-wide truncate pr-2">
+                Deactivate: {deactivateModal.user?.employeeId}
+              </h3>
+              <button onClick={() => setDeactivateModal({ show: false, user: null })} className="text-white/80 hover:text-white flex-shrink-0">
+                <X size={20} />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmDeactivate} className="p-4 sm:p-6 space-y-4">
+              <p className="text-xs sm:text-sm text-slate-600">
+                Employee <strong>{deactivateModal.user?.name}</strong> will lose access and be excluded from payroll & auto-absent logs. Their ID <strong>{deactivateModal.user?.employeeId}</strong> stays reserved.
+              </p>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-1.5">
+                  Last Working Day
+                </label>
+                <input
+                  required
+                  type="date"
+                  value={lastWorkingDayInput}
+                  onChange={(e) => setLastWorkingDayInput(e.target.value)}
+                  className="block w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-amber-500/30 outline-none"
+                />
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDeactivateModal({ show: false, user: null })}
+                  className="flex-1 px-4 py-2.5 bg-slate-100 text-slate-700 rounded-lg text-sm font-semibold hover:bg-slate-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isDeactivating}
+                  className="flex-1 px-4 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-semibold hover:bg-amber-700"
+                >
+                  {isDeactivating ? 'Deactivating...' : 'Confirm Deactivate'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -275,7 +398,6 @@ export default function UserAccounts() {
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-1.5">Employee ID (Manual Entry)</label>
-                {/* ✅ Changed to a fully editable text input */}
                 <input 
                   required 
                   type="text" 
@@ -335,30 +457,65 @@ export default function UserAccounts() {
                         const idB = parseInt(b.employeeId?.split('/')[0]) || 9999;
                         return idA - idB;
                       })
-                      .map((user) => (
-                        <tr key={user._id} className="hover:bg-slate-50/50 transition-colors">
-                          <td className="px-4 sm:px-6 py-4 whitespace-nowrap"><span className="px-2 sm:px-2.5 py-1 bg-slate-100 text-slate-700 border border-slate-200 rounded text-[11px] sm:text-xs font-bold font-mono">{user.employeeId}</span></td>
-                          <td className="px-4 sm:px-6 py-4 whitespace-nowrap"><div className="flex flex-col"><span className="text-xs sm:text-sm font-semibold text-slate-800">{user.name}</span><span className="text-[10px] sm:text-xs text-slate-500 mt-0.5">{user.email}</span></div></td>
-                          <td className="px-4 sm:px-6 py-4 whitespace-nowrap">
-                            <span className={`px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-bold inline-block ${
-                              user.role === 'Super Admin' ? 'bg-red-100 text-[#e9272e]' : 
-                              user.role === 'Founder and Director' ? 'bg-yellow-100 text-yellow-700' : 
-                              user.role === 'Manager' ? 'bg-purple-100 text-purple-700' : 
-                              user.role === 'Receptionist' ? 'bg-teal-100 text-teal-700' : 
-                              user.role === 'Raptor Marketing' ? 'bg-pink-100 text-pink-700' : 
-                              'bg-emerald-100 text-emerald-700'
-                            }`}>
-                              {user.role}
-                            </span>
-                          </td>
-                          <td className="px-4 sm:px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                            <div className="flex justify-end gap-1.5 sm:gap-2">
-                              <button onClick={() => openEditModal(user)} className="text-blue-600 hover:text-blue-800 bg-white border border-slate-200 hover:border-blue-300 p-1.5 rounded-md shadow-sm transition-colors" title="Edit Details"><Edit2 size={16} /></button>
-                              <button onClick={() => handleDeleteClick(user._id, user.role)} className="text-[#e9272e]/70 hover:text-[#e9272e] bg-white border border-slate-200 hover:border-[#e9272e]/30 p-1.5 rounded-md shadow-sm transition-colors" title="Revoke Access"><Trash2 size={16} /></button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
+                      .map((user) => {
+                        const isDeactivated = user.isActive === false;
+                        return (
+                          <tr key={user._id} className={`transition-colors ${isDeactivated ? 'bg-amber-50/40' : 'hover:bg-slate-50/50'}`}>
+                            <td className="px-4 sm:px-6 py-4 whitespace-nowrap">
+                              <span className="px-2 sm:px-2.5 py-1 bg-slate-100 text-slate-700 border border-slate-200 rounded text-[11px] sm:text-xs font-bold font-mono">{user.employeeId}</span>
+                            </td>
+                            <td className="px-4 sm:px-6 py-4 whitespace-nowrap">
+                              <div className="flex flex-col">
+                                <span className="text-xs sm:text-sm font-semibold text-slate-800">{user.name}</span>
+                                <span className="text-[10px] sm:text-xs text-slate-500 mt-0.5">{user.email}</span>
+                                {isDeactivated && (
+                                  <span className="text-[10px] font-bold text-amber-700 mt-1">
+                                    Deactivated{user.lastWorkingDay ? ` • LWD: ${user.lastWorkingDay}` : ''}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="px-4 sm:px-6 py-4 whitespace-nowrap">
+                              <span className={`px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-bold inline-block ${
+                                isDeactivated ? 'bg-amber-100 text-amber-800' :
+                                user.role === 'Super Admin' ? 'bg-red-100 text-[#e9272e]' : 
+                                user.role === 'Founder and Director' ? 'bg-yellow-100 text-yellow-700' : 
+                                user.role === 'Manager' ? 'bg-purple-100 text-purple-700' : 
+                                user.role === 'Receptionist' ? 'bg-teal-100 text-teal-700' : 
+                                user.role === 'Raptor Marketing' ? 'bg-pink-100 text-pink-700' : 
+                                'bg-emerald-100 text-emerald-700'
+                              }`}>
+                                {isDeactivated ? 'Deactivated' : user.role}
+                              </span>
+                            </td>
+                            <td className="px-4 sm:px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                              <div className="flex justify-end gap-1.5 sm:gap-2">
+                                {user.role !== 'Super Admin' && (
+                                  isDeactivated ? (
+                                    <button
+                                      onClick={() => handleReactivateUser(user)}
+                                      className="text-emerald-700 hover:text-emerald-900 bg-white border border-slate-200 hover:border-emerald-300 p-1.5 rounded-md shadow-sm transition-colors"
+                                      title="Reactivate Account"
+                                    >
+                                      <RotateCcw size={16} />
+                                    </button>
+                                  ) : (
+                                    <button
+                                      onClick={() => openDeactivateModal(user)}
+                                      className="text-amber-700 hover:text-amber-900 bg-white border border-slate-200 hover:border-amber-300 p-1.5 rounded-md shadow-sm transition-colors"
+                                      title="Deactivate & Set Last Working Day"
+                                    >
+                                      <UserX size={16} />
+                                    </button>
+                                  )
+                                )}
+                                <button onClick={() => openEditModal(user)} className="text-blue-600 hover:text-blue-800 bg-white border border-slate-200 hover:border-blue-300 p-1.5 rounded-md shadow-sm transition-colors" title="Edit Details"><Edit2 size={16} /></button>
+                                <button onClick={() => handleDeleteClick(user._id, user.role)} className="text-[#e9272e]/70 hover:text-[#e9272e] bg-white border border-slate-200 hover:border-[#e9272e]/30 p-1.5 rounded-md shadow-sm transition-colors" title="Revoke Access"><Trash2 size={16} /></button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
                   )}
                 </tbody>
               </table>
