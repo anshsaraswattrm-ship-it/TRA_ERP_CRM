@@ -75,7 +75,7 @@ export default function Payroll() {
   const [incentivesInput, setIncentivesInput] = useState('');
   const [incentiveNoteInput, setIncentiveNoteInput] = useState('');
 
-  // Founder Adjustment Form (Adjust / Deduct / Adjust Deduct + Date + Amount + Reason + Save)
+  // Founder Adjustment Form (Adjust / Deduct + Date + Amount + Reason + Save)
   const [founderAdjMode, setFounderAdjMode] = useState('Adjust');
   const [founderAdjDate, setFounderAdjDate] = useState('');
   const [founderAdjAmount, setFounderAdjAmount] = useState('');
@@ -401,19 +401,9 @@ export default function Payroll() {
     }
 
     const rawAmt = Number(founderAdjAmount || 0);
-    let finalAmount = rawAmt;
-    let adjustmentType = 'Full Day Credit';
-
-    if (founderAdjMode === 'Adjust') {
-      finalAmount = Math.abs(rawAmt);
-      adjustmentType = 'Full Day Credit';
-    } else if (founderAdjMode === 'Deduct') {
-      finalAmount = -Math.abs(rawAmt);
-      adjustmentType = 'LWP Deduction';
-    } else if (founderAdjMode === 'Adjust Deduct') {
-      finalAmount = rawAmt;
-      adjustmentType = 'Founder Waiver';
-    }
+    const isDeduct = founderAdjMode === 'Deduct';
+    const finalAmount = isDeduct ? -Math.abs(rawAmt) : Math.abs(rawAmt);
+    const adjustmentType = isDeduct ? 'LWP Deduction' : 'Full Day Credit';
 
     setSaving(true);
     setBanner(null);
@@ -1099,7 +1089,7 @@ export default function Payroll() {
                       </button>
                     </form>
 
-                    {/* Adjustment Box (Adjust / Deduct / Adjust Deduct) */}
+                    {/* Adjustment Box (Adjust / Deduct) */}
                     <form
                       onSubmit={handleFounderSaveAdjustment}
                       className="p-4 rounded-xl bg-blue-50/40 border border-blue-100 space-y-3"
@@ -1115,7 +1105,6 @@ export default function Payroll() {
                         >
                           <option value="Adjust">Adjust</option>
                           <option value="Deduct">Deduct</option>
-                          <option value="Adjust Deduct">Adjust Deduct</option>
                         </select>
                       </div>
 
