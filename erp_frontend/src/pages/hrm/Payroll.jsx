@@ -26,12 +26,23 @@ const getAvailableMonthsForYear = (yr) => {
   return ALL_MONTHS;
 };
 
+const formatDatePickerToLabel = (isoDate) => {
+  if (!isoDate) return '';
+  const parts = isoDate.split('-'); // YYYY-MM-DD
+  if (parts.length !== 3) return isoDate;
+  const year = Number(parts[0]);
+  const monthIdx = Number(parts[1]) - 1;
+  const day = String(Number(parts[2])).padStart(2, '0');
+  const monthLabel = ALL_MONTHS[monthIdx] || parts[1];
+  return `${day} ${monthLabel} ${year}`;
+};
+
 const getBucketCategory = (log) => {
   if (log.bucket) return log.bucket;
   if (log.status === 'Absent') return 'short';
   const hrs = Number(log.workedHours || 0);
   if (log.status === 'Unpaid Half Day' || (hrs >= 3.75 && hrs <= 4.75)) return 'half';
-  if (hrs >= 8.5) return 'full';
+  if (hrs >= 8.0) return 'full';
   return 'normal';
 };
 
@@ -60,19 +71,18 @@ export default function Payroll() {
   const [openActionMenuId, setOpenActionMenuId] = useState(null);
   const [activeRecord, setActiveRecord] = useState(null);
 
+  // Founder Incentives Form (Amount + Reason only)
   const [incentivesInput, setIncentivesInput] = useState('');
   const [incentiveNoteInput, setIncentiveNoteInput] = useState('');
-  const [statusInput, setStatusInput] = useState('Draft');
 
+  // Employee Per-Day Adjustment Form (Date + Calendar + Why to Adjust only)
   const [adjDate, setAdjDate] = useState('');
-  const [adjWorkedHours, setAdjWorkedHours] = useState('');
-  const [adjType, setAdjType] = useState('Extra Hours Offset');
-  const [adjAmount, setAdjAmount] = useState('');
   const [adjReason, setAdjReason] = useState('');
 
+  // Reply inputs per adjustment id
   const [reviewNotes, setReviewNotes] = useState({});
-  const [reviewAmounts, setReviewAmounts] = useState({});
 
+  // Per-day Late / Early Leave Dialogue & Two-Way Chat
   const [perDayNoteDate, setPerDayNoteDate] = useState('');
   const [chatText, setChatText] = useState('');
   const [selectedAdjIdForMsg, setSelectedAdjIdForMsg] = useState('');
@@ -100,9 +110,8 @@ export default function Payroll() {
       const found = list.find((item) => item._id === targetId);
       if (found) {
         setActiveRecord(found);
-        setIncentivesInput(found.incentives ?? 0);
+        setIncentivesInput(found.incentives ?? '');
         setIncentiveNoteInput(found.incentiveNote || '');
-        setStatusInput(found.status || 'Draft');
       }
     }
     if (attId) {
@@ -164,7 +173,7 @@ export default function Payroll() {
         .join(',')
     );
     lines.push(
-      [empName, record.employeeId, empRole, record.month, record.year, 'Approved']
+      [empName, record.employeeId, empRole, record.month, record.year, record.status || 'Approved']
         .map(escapeCSV)
         .join(',')
     );
@@ -175,9 +184,9 @@ export default function Payroll() {
       [
         'Base Salary (INR)',
         'Per Day Rate (Base/30)',
-        '8h+ Days (8.5h+)',
-        'Normal Shift Days',
-        'Half Days (4-4.5h / 0.5 Cut)',
+        'Present Days',
+        'Normal / Flex Days',
+        'Half Days (0.5 Cut)',
         'Approved Paid Leave',
         'Net LWP Cut Days',
         'LWP Deduction (INR)',
@@ -238,7 +247,7 @@ export default function Payroll() {
       lines.push('');
       lines.push(['PER-DAY NOTES & ADJUSTMENTS'].map(escapeCSV).join(','));
       lines.push(
-        ['Date', 'Type', 'Worked Hours', 'Amount (INR)', 'Reason / Note', 'Status']
+        ['Date', 'Reason / Note', 'Status']
           .map(escapeCSV)
           .join(',')
       );
@@ -246,9 +255,6 @@ export default function Payroll() {
         lines.push(
           [
             adj.date,
-            adj.adjustmentType,
-            adj.workedHours,
-            adj.amountAdjustment,
             adj.reason,
             adj.status,
           ]
@@ -341,19 +347,16 @@ export default function Payroll() {
   const openPayrollDrawer = (record) => {
     setOpenActionMenuId(null);
     setActiveRecord(record);
-    setIncentivesInput(record.incentives ?? 0);
+    setIncentivesInput(record.incentives ?? '');
     setIncentiveNoteInput(record.incentiveNote || '');
-    setStatusInput(record.status || 'Draft');
     setAdjDate('');
-    setAdjWorkedHours('');
-    setAdjAmount('');
     setAdjReason('');
     setPerDayNoteDate(record.dailyLogs?.[record.dailyLogs.length - 1]?.date || '');
     setChatText('');
     setSelectedAdjIdForMsg('');
   };
 
-  const handleSaveMeta = async (e) => {
+  const handleSaveIncentive = async (e) => {
     e.preventDefault();
     if (!activeRecord) return;
     setSaving(true);
@@ -363,21 +366,20 @@ export default function Payroll() {
         method: 'PUT',
         headers: getAuthHeaders(),
         body: JSON.stringify({
-          incentives: Number(incentivesInput),
+          incentives: Number(incentivesInput || 0),
           incentiveNote: incentiveNoteInput,
-          status: statusInput,
         }),
       });
       const data = await res.json();
       if (res.ok) {
-        showBanner('success', 'Incentives and payroll status updated.');
+        showBanner('success', 'Incentive updated.');
         await fetchPayrolls(activeRecord._id, attendanceModalRecord?._id || null);
       } else {
-        showBanner('error', data.message || 'Failed to update payroll.');
+        showBanner('error', data.message || 'Failed to update incentive.');
       }
     } catch (err) {
-      console.error('Meta update error:', err);
-      showBanner('error', 'Network error updating payroll.');
+      console.error('Incentive update error:', err);
+      showBanner('error', 'Network error updating incentive.');
     } finally {
       setSaving(false);
     }
@@ -387,7 +389,7 @@ export default function Payroll() {
     e.preventDefault();
     if (!activeRecord) return;
     if (!adjDate.trim() || !adjReason.trim()) {
-      showBanner('error', 'Please enter the day/date and reason ("why to adjust").');
+      showBanner('error', 'Please enter date and reason ("why to adjust").');
       return;
     }
 
@@ -399,28 +401,21 @@ export default function Payroll() {
         headers: getAuthHeaders(),
         body: JSON.stringify({
           date: adjDate.trim(),
-          workedHours: Number(adjWorkedHours || 0),
-          requiredHours: 8.5,
-          adjustmentType: adjType,
-          amountAdjustment: Number(adjAmount || 0),
           reason: adjReason.trim(),
-          autoApprove: isManagement,
         }),
       });
       const data = await res.json();
       if (res.ok) {
-        showBanner('success', 'Per-day adjustment entry saved.');
+        showBanner('success', 'Date adjustment request submitted.');
         setAdjDate('');
-        setAdjWorkedHours('');
-        setAdjAmount('');
         setAdjReason('');
         await fetchPayrolls(activeRecord._id, attendanceModalRecord?._id || null);
       } else {
-        showBanner('error', data.message || 'Failed to add adjustment.');
+        showBanner('error', data.message || 'Failed to submit adjustment.');
       }
     } catch (err) {
       console.error('Adjustment error:', err);
-      showBanner('error', 'Network error adding adjustment.');
+      showBanner('error', 'Network error submitting adjustment.');
     } finally {
       setSaving(false);
     }
@@ -435,9 +430,6 @@ export default function Payroll() {
         status,
         adminNote: reviewNotes[adjId] || '',
       };
-      if (reviewAmounts[adjId] !== undefined && String(reviewAmounts[adjId]).trim() !== '') {
-        payload.amountAdjustment = Number(reviewAmounts[adjId]);
-      }
 
       const res = await fetch(
         `${API_BASE}/api/payroll/${activeRecord._id}/day-adjustment/${adjId}/status`,
@@ -449,7 +441,7 @@ export default function Payroll() {
       );
       const data = await res.json();
       if (res.ok) {
-        showBanner('success', `Adjustment ${status} and payout recalculated.`);
+        showBanner('success', `Adjustment ${status}.`);
         await fetchPayrolls(activeRecord._id, attendanceModalRecord?._id || null);
       } else {
         showBanner('error', data.message || 'Failed to review adjustment.');
@@ -623,13 +615,13 @@ export default function Payroll() {
                       <td className="px-4 py-4 whitespace-nowrap text-xs">
                         <div className="flex flex-col gap-0.5">
                           <span className="font-bold text-emerald-700">
-                            8h+ (8.5h+): {row.presentDays}d
+                            8h+ (8.5h+): {row.presentDays}
                           </span>
                           <span className="font-semibold text-slate-700">
-                            Normal / Flex: {row.normalShiftDays ?? 0}d
+                            Normal / Flex: {row.normalShiftDays ?? 0}
                           </span>
                           <span className="text-red-600 font-bold">
-                            Half Day (4–4.5h): {row.halfDaysCount ?? 0}d • Absent/Short: {row.underEightHourDays}d
+                            Half Day (4–4.5h): {row.halfDaysCount ?? 0} • Absent/Short: {row.underEightHourDays}
                           </span>
                         </div>
                       </td>
@@ -892,21 +884,21 @@ export default function Payroll() {
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 my-4">
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                <div className="text-[11px] font-bold text-emerald-700 uppercase">8h+ (8.5h+) Days</div>
+                <div className="text-[11px] font-bold text-emerald-700 uppercase">Present (8h+)</div>
                 <div className="text-xl font-extrabold text-emerald-800 mt-0.5">
-                  {attendanceModalRecord.presentDays} Days
+                  {attendanceModalRecord.presentDays}
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-slate-100 border border-slate-200">
-                <div className="text-[11px] font-bold text-slate-700 uppercase">Normal / Flex Days</div>
+                <div className="text-[11px] font-bold text-slate-700 uppercase">Normal / Flex</div>
                 <div className="text-xl font-extrabold text-slate-800 mt-0.5">
-                  {attendanceModalRecord.normalShiftDays ?? 0} Days
+                  {attendanceModalRecord.normalShiftDays ?? 0}
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
                 <div className="text-[11px] font-bold text-amber-700 uppercase">Half Days (4–4.5h)</div>
                 <div className="text-xl font-extrabold text-amber-800 mt-0.5">
-                  {attendanceModalRecord.halfDaysCount ?? 0} Days
+                  {attendanceModalRecord.halfDaysCount ?? 0}
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-red-50 border border-red-200">
@@ -927,7 +919,7 @@ export default function Payroll() {
                     <th className="px-4 py-3 text-left text-[11px] font-bold uppercase">Clock In</th>
                     <th className="px-4 py-3 text-left text-[11px] font-bold uppercase">Clock Out</th>
                     <th className="px-4 py-3 text-left text-[11px] font-bold uppercase">Worked Time</th>
-                    <th className="px-4 py-3 text-right text-[11px] font-bold uppercase">Shift / Deduction</th>
+                    <th className="px-4 py-3 text-right text-[11px] font-bold uppercase">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
@@ -965,7 +957,7 @@ export default function Payroll() {
                           <td className="px-4 py-2.5 text-right whitespace-nowrap">
                             {isFull ? (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 uppercase">
-                                8h+ (8.5h+ Qualified)
+                                Present
                               </span>
                             ) : isNormal ? (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 uppercase">
@@ -999,7 +991,7 @@ export default function Payroll() {
         </div>
       )}
 
-      {/* Per-Day Adjustment + Incentives + Two-Way Late/Early Dialogue Drawer */}
+      {/* DRAWER / MODAL FOR EMPLOYEE & FOUNDER */}
       {activeRecord && (
         <div className="fixed inset-0 z-[74] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 relative my-auto">
@@ -1023,53 +1015,37 @@ export default function Payroll() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-5">
-              {/* Left Column: Incentives + Per-Day Adjustment Form & List */}
+              {/* Left Column */}
               <div className="space-y-5">
-                {isManagement && (
+                {isManagement ? (
                   <form
-                    onSubmit={handleSaveMeta}
+                    onSubmit={handleSaveIncentive}
                     className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
                   >
                     <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] flex items-center gap-1.5">
-                      <IndianRupee size={14} /> Incentives & Payroll Status
+                      <IndianRupee size={14} /> Incentive
                     </h4>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                          Incentives (₹)
-                        </label>
-                        <input
-                          type="number"
-                          value={incentivesInput}
-                          onChange={(e) => setIncentivesInput(e.target.value)}
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-emerald-700"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                          Payroll Status
-                        </label>
-                        <select
-                          value={statusInput}
-                          onChange={(e) => setStatusInput(e.target.value)}
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold"
-                        >
-                          <option value="Draft">Draft</option>
-                          <option value="Pending Review">Pending Review</option>
-                          <option value="Approved">Approved</option>
-                          <option value="Paid">Paid</option>
-                        </select>
-                      </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Incentive Amount (₹)
+                      </label>
+                      <input
+                        type="number"
+                        value={incentivesInput}
+                        onChange={(e) => setIncentivesInput(e.target.value)}
+                        placeholder="0"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-emerald-700"
+                      />
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Incentive Note
+                        Reason
                       </label>
                       <input
                         type="text"
                         value={incentiveNoteInput}
                         onChange={(e) => setIncentiveNoteInput(e.target.value)}
-                        placeholder="Target bonus / performance reason"
+                        placeholder="Reason for incentive"
                         className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
                       />
                     </div>
@@ -1078,102 +1054,66 @@ export default function Payroll() {
                       disabled={saving}
                       className="w-full py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-lg cursor-pointer"
                     >
-                      {saving ? 'Saving...' : 'Save Incentives & Status'}
+                      {saving ? 'Saving...' : 'Save Incentive'}
+                    </button>
+                  </form>
+                ) : (
+                  /* Employee Date Adjustment ("Why to Adjust") with Manual Input + Calendar Picker */
+                  <form
+                    onSubmit={handleAddDayAdjustment}
+                    className="p-4 rounded-xl bg-blue-50/40 border border-blue-100 space-y-3"
+                  >
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] flex items-center gap-1.5">
+                      <Clock size={14} /> Date Adjustment ("Why to Adjust")
+                    </h4>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Date
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={adjDate}
+                          onChange={(e) => setAdjDate(e.target.value)}
+                          placeholder="e.g., 14 Dec 2026"
+                          className="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                        />
+                        <input
+                          type="date"
+                          aria-label="Pick date from calendar"
+                          onChange={(e) => setAdjDate(formatDatePickerToLabel(e.target.value))}
+                          className="px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-700 cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                        Why to Adjust
+                      </label>
+                      <textarea
+                        rows="2"
+                        required
+                        value={adjReason}
+                        onChange={(e) => setAdjReason(e.target.value)}
+                        placeholder="Why to adjust..."
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs resize-none"
+                      ></textarea>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="w-full py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-lg cursor-pointer"
+                    >
+                      Submit Adjustment Request
                     </button>
                   </form>
                 )}
 
-                {/* Per-Day Adjustment Form */}
-                <form
-                  onSubmit={handleAddDayAdjustment}
-                  className="p-4 rounded-xl bg-blue-50/40 border border-blue-100 space-y-3"
-                >
-                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] flex items-center gap-1.5">
-                    <Clock size={14} /> Per-Day Adjustment ("Why to Adjust")
-                  </h4>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Day / Date
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={adjDate}
-                        onChange={(e) => setAdjDate(e.target.value)}
-                        placeholder="e.g., 14 Dec 2026"
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Worked Hours (8.5h for 8h+)
-                      </label>
-                      <input
-                        type="number"
-                        step="0.25"
-                        value={adjWorkedHours}
-                        onChange={(e) => setAdjWorkedHours(e.target.value)}
-                        placeholder="e.g., 7.5 or 9.0"
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Adjustment Type
-                      </label>
-                      <select
-                        value={adjType}
-                        onChange={(e) => setAdjType(e.target.value)}
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-semibold"
-                      >
-                        <option value="Extra Hours Offset">Extra Hours Offset</option>
-                        <option value="Founder Waiver">Founder Waiver</option>
-                        <option value="Full Day Credit">Full Day Credit</option>
-                        <option value="LWP Deduction">LWP Deduction</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Amount Adjustment (₹)
-                      </label>
-                      <input
-                        type="number"
-                        value={adjAmount}
-                        onChange={(e) => setAdjAmount(e.target.value)}
-                        placeholder="+833 or -833"
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Why to Adjust (Reason / Extra Hours / Founder Discussion)
-                    </label>
-                    <textarea
-                      rows="2"
-                      required
-                      value={adjReason}
-                      onChange={(e) => setAdjReason(e.target.value)}
-                      placeholder="Explain why this day should be adjusted..."
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs resize-none"
-                    ></textarea>
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="w-full py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-lg cursor-pointer"
-                  >
-                    {isManagement ? 'Add Day Adjustment' : 'Submit Adjustment Request'}
-                  </button>
-                </form>
-
-                {/* Existing Day Adjustments & Per-Day Late/Early Notes */}
+                {/* Day Notes & Adjustments List */}
                 <div className="space-y-2.5">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                    Day Notes &amp; Adjustments ({activeRecord.dayAdjustments?.length || 0})
+                    Day Notes ({activeRecord.dayAdjustments?.length || 0})
                   </h4>
                   {(activeRecord.dayAdjustments || []).length > 0 ? (
                     activeRecord.dayAdjustments.map((adj) => (
@@ -1182,9 +1122,7 @@ export default function Payroll() {
                         className="p-3 rounded-xl border border-slate-200 bg-white text-xs space-y-2"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-slate-800">
-                            {adj.date} • {adj.adjustmentType}
-                          </span>
+                          <span className="font-bold text-slate-800">{adj.date}</span>
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                               adj.status === 'Approved'
@@ -1197,40 +1135,19 @@ export default function Payroll() {
                             {adj.status}
                           </span>
                         </div>
-                        <p className="text-slate-600">
-                          Hours: <strong>{adj.workedHours}h</strong> • Amount:{' '}
-                          <strong>
-                            {adj.amountAdjustment >= 0 ? '+' : ''}
-                            {formatINR(adj.amountAdjustment)}
-                          </strong>
-                        </p>
                         <p className="text-slate-700 italic">"{adj.reason}"</p>
 
                         {isManagement && adj.status === 'Pending' && (
                           <div className="pt-1 space-y-2 border-t border-slate-100">
-                            <div className="grid grid-cols-2 gap-2">
-                              <input
-                                type="number"
-                                value={reviewAmounts[adj._id] ?? adj.amountAdjustment}
-                                onChange={(e) =>
-                                  setReviewAmounts((prev) => ({
-                                    ...prev,
-                                    [adj._id]: e.target.value,
-                                  }))
-                                }
-                                placeholder="Final ₹ adj"
-                                className="px-2.5 py-1 border border-slate-300 rounded-lg text-[11px]"
-                              />
-                              <input
-                                type="text"
-                                value={reviewNotes[adj._id] || ''}
-                                onChange={(e) =>
-                                  setReviewNotes((prev) => ({ ...prev, [adj._id]: e.target.value }))
-                                }
-                                placeholder="Founder note..."
-                                className="px-2.5 py-1 border border-slate-300 rounded-lg text-[11px]"
-                              />
-                            </div>
+                            <input
+                              type="text"
+                              value={reviewNotes[adj._id] || ''}
+                              onChange={(e) =>
+                                setReviewNotes((prev) => ({ ...prev, [adj._id]: e.target.value }))
+                              }
+                              placeholder="Reply"
+                              className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-[11px]"
+                            />
                             <div className="flex gap-2">
                               <button
                                 type="button"
@@ -1252,15 +1169,15 @@ export default function Payroll() {
                       </div>
                     ))
                   ) : (
-                    <p className="text-xs text-slate-400">No per-day notes or adjustments logged yet.</p>
+                    <p className="text-xs text-slate-400">No day notes yet.</p>
                   )}
                 </div>
               </div>
 
-              {/* Right Column: Two-Way Per-Day Late / Early Leave Dialogue Box */}
+              {/* Right Column: Two-Way Per-Day Dialogue Box */}
               <div className="flex flex-col rounded-xl border border-slate-200 bg-slate-50/60 p-4 h-full min-h-[380px]">
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] flex items-center gap-1.5 mb-3 pb-2 border-b border-slate-200">
-                  <MessageSquare size={14} /> Per-Day Late / Early Leave Dialogue
+                  <MessageSquare size={14} /> Per-Day Dialogue
                 </h4>
 
                 <div className="flex-1 space-y-2.5 overflow-y-auto max-h-72 pr-1 mb-3">
@@ -1287,7 +1204,7 @@ export default function Payroll() {
                     })
                   ) : (
                     <div className="text-center text-xs text-slate-400 py-10">
-                      Late aane ya jaldi jaane par kisi bhi din ka reason yahan likhein—Founder ko us din ka note dikh jayega.
+                      No messages yet.
                     </div>
                   )}
                 </div>
@@ -1299,7 +1216,7 @@ export default function Payroll() {
                       onChange={(e) => setPerDayNoteDate(e.target.value)}
                       className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px] font-semibold text-slate-700"
                     >
-                      <option value="">Select Day (Late / Early Note)</option>
+                      <option value="">Select Day</option>
                       {(activeRecord.dailyLogs || []).map((lg) => (
                         <option key={lg._id || lg.date} value={lg.date}>
                           {lg.date} ({lg.clockInTime} - {lg.clockOutTime})
@@ -1316,7 +1233,7 @@ export default function Payroll() {
                         <option value="">General Day Thread</option>
                         {activeRecord.dayAdjustments.map((a) => (
                           <option key={a._id} value={a._id}>
-                            Adj: {a.date} ({a.status})
+                            {a.date} ({a.status})
                           </option>
                         ))}
                       </select>
@@ -1328,7 +1245,9 @@ export default function Payroll() {
                       type="text"
                       value={chatText}
                       onChange={(e) => setChatText(e.target.value)}
-                      placeholder="Late aane ya jaldi jaane ka reason likhein..."
+                      placeholder={
+                        isManagement ? 'Send message to employee' : 'Write a message...'
+                      }
                       className="flex-1 px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs outline-none focus:ring-2 focus:ring-[#084e8d]/30"
                     />
                     <button
