@@ -1,11 +1,9 @@
 import { useState, useEffect } from 'react';
 import {
   Calculator,
-  MessageSquare,
   SlidersHorizontal,
   CheckCircle2,
   XCircle,
-  Send,
   X,
   Loader2,
   Clock,
@@ -39,10 +37,12 @@ const formatDatePickerToLabel = (isoDate) => {
 
 const getBucketCategory = (log) => {
   if (log.bucket) return log.bucket;
-  if (log.status === 'Absent') return 'short';
+  const st = (log.status || '').toLowerCase();
+  if (st.includes('paid leave')) return 'paid_leave';
+  if (st === 'absent') return 'absent';
   const hrs = Number(log.workedHours || 0);
-  if (log.status === 'Unpaid Half Day' || (hrs >= 3.75 && hrs <= 4.75)) return 'half';
-  if (hrs >= 8.0) return 'full';
+  if (st.includes('half') || (hrs >= 3.75 && hrs <= 4.75)) return 'half';
+  if (hrs >= 8.5) return 'eight_plus';
   return 'normal';
 };
 
@@ -71,21 +71,22 @@ export default function Payroll() {
   const [openActionMenuId, setOpenActionMenuId] = useState(null);
   const [activeRecord, setActiveRecord] = useState(null);
 
-  // Founder Incentives Form (Amount + Reason only)
+  // Founder Incentive Form (Amount + Reason + Save)
   const [incentivesInput, setIncentivesInput] = useState('');
   const [incentiveNoteInput, setIncentiveNoteInput] = useState('');
 
-  // Employee Per-Day Adjustment Form (Date + Calendar + Why to Adjust only)
+  // Founder Adjustment Form (Adjust / Deduct / Adjust Deduct + Date + Amount + Reason + Save)
+  const [founderAdjMode, setFounderAdjMode] = useState('Adjust');
+  const [founderAdjDate, setFounderAdjDate] = useState('');
+  const [founderAdjAmount, setFounderAdjAmount] = useState('');
+  const [founderAdjReason, setFounderAdjReason] = useState('');
+
+  // Employee Date Adjustment Form (Date + Calendar + Why to Adjust)
   const [adjDate, setAdjDate] = useState('');
   const [adjReason, setAdjReason] = useState('');
 
   // Reply inputs per adjustment id
   const [reviewNotes, setReviewNotes] = useState({});
-
-  // Per-day Late / Early Leave Dialogue & Two-Way Chat
-  const [perDayNoteDate, setPerDayNoteDate] = useState('');
-  const [chatText, setChatText] = useState('');
-  const [selectedAdjIdForMsg, setSelectedAdjIdForMsg] = useState('');
 
   const getAuthHeaders = () => ({
     'Content-Type': 'application/json',
@@ -184,10 +185,11 @@ export default function Payroll() {
       [
         'Base Salary (INR)',
         'Per Day Rate (Base/30)',
-        'Present Days',
-        'Normal / Flex Days',
-        'Half Days (0.5 Cut)',
-        'Approved Paid Leave',
+        '8.5h+ Days',
+        'Normal Days',
+        'Half Days (Orange)',
+        'Absent Days (Red)',
+        'Paid Leave (Indigo)',
         'Net LWP Cut Days',
         'LWP Deduction (INR)',
         'Incentives (INR)',
@@ -204,6 +206,7 @@ export default function Payroll() {
         record.presentDays,
         record.normalShiftDays ?? 0,
         record.halfDaysCount ?? 0,
+        record.absentCount ?? 0,
         record.approvedPaidLeaves,
         record.lwpDays,
         record.lwpDeduction,
@@ -245,9 +248,9 @@ export default function Payroll() {
 
     if ((record.dayAdjustments || []).length > 0) {
       lines.push('');
-      lines.push(['PER-DAY NOTES & ADJUSTMENTS'].map(escapeCSV).join(','));
+      lines.push(['ADJUSTMENTS & NOTES'].map(escapeCSV).join(','));
       lines.push(
-        ['Date', 'Reason / Note', 'Status']
+        ['Date', 'Type', 'Amount (INR)', 'Reason', 'Reply', 'Status']
           .map(escapeCSV)
           .join(',')
       );
@@ -255,7 +258,10 @@ export default function Payroll() {
         lines.push(
           [
             adj.date,
+            adj.adjustmentType,
+            adj.amountAdjustment,
             adj.reason,
+            adj.adminNote || '',
             adj.status,
           ]
             .map(escapeCSV)
@@ -349,11 +355,12 @@ export default function Payroll() {
     setActiveRecord(record);
     setIncentivesInput(record.incentives ?? '');
     setIncentiveNoteInput(record.incentiveNote || '');
+    setFounderAdjMode('Adjust');
+    setFounderAdjDate('');
+    setFounderAdjAmount('');
+    setFounderAdjReason('');
     setAdjDate('');
     setAdjReason('');
-    setPerDayNoteDate(record.dailyLogs?.[record.dailyLogs.length - 1]?.date || '');
-    setChatText('');
-    setSelectedAdjIdForMsg('');
   };
 
   const handleSaveIncentive = async (e) => {
@@ -372,14 +379,69 @@ export default function Payroll() {
       });
       const data = await res.json();
       if (res.ok) {
-        showBanner('success', 'Incentive updated.');
+        showBanner('success', 'Incentive saved.');
         await fetchPayrolls(activeRecord._id, attendanceModalRecord?._id || null);
       } else {
-        showBanner('error', data.message || 'Failed to update incentive.');
+        showBanner('error', data.message || 'Failed to save incentive.');
       }
     } catch (err) {
       console.error('Incentive update error:', err);
-      showBanner('error', 'Network error updating incentive.');
+      showBanner('error', 'Network error saving incentive.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleFounderSaveAdjustment = async (e) => {
+    e.preventDefault();
+    if (!activeRecord) return;
+    if (!founderAdjDate.trim() || !founderAdjReason.trim()) {
+      showBanner('error', 'Please enter date and reason.');
+      return;
+    }
+
+    const rawAmt = Number(founderAdjAmount || 0);
+    let finalAmount = rawAmt;
+    let adjustmentType = 'Full Day Credit';
+
+    if (founderAdjMode === 'Adjust') {
+      finalAmount = Math.abs(rawAmt);
+      adjustmentType = 'Full Day Credit';
+    } else if (founderAdjMode === 'Deduct') {
+      finalAmount = -Math.abs(rawAmt);
+      adjustmentType = 'LWP Deduction';
+    } else if (founderAdjMode === 'Adjust Deduct') {
+      finalAmount = rawAmt;
+      adjustmentType = 'Founder Waiver';
+    }
+
+    setSaving(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/payroll/${activeRecord._id}/day-adjustment`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          date: founderAdjDate.trim(),
+          adjustmentType,
+          amountAdjustment: finalAmount,
+          reason: founderAdjReason.trim(),
+          autoApprove: true,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        showBanner('success', `${founderAdjMode} saved.`);
+        setFounderAdjDate('');
+        setFounderAdjAmount('');
+        setFounderAdjReason('');
+        await fetchPayrolls(activeRecord._id, attendanceModalRecord?._id || null);
+      } else {
+        showBanner('error', data.message || 'Failed to save adjustment.');
+      }
+    } catch (err) {
+      console.error('Founder adjustment error:', err);
+      showBanner('error', 'Network error saving adjustment.');
     } finally {
       setSaving(false);
     }
@@ -389,7 +451,7 @@ export default function Payroll() {
     e.preventDefault();
     if (!activeRecord) return;
     if (!adjDate.trim() || !adjReason.trim()) {
-      showBanner('error', 'Please enter date and reason ("why to adjust").');
+      showBanner('error', 'Please enter date and reason.');
       return;
     }
 
@@ -406,16 +468,16 @@ export default function Payroll() {
       });
       const data = await res.json();
       if (res.ok) {
-        showBanner('success', 'Date adjustment request submitted.');
+        showBanner('success', 'Adjustment request sent.');
         setAdjDate('');
         setAdjReason('');
         await fetchPayrolls(activeRecord._id, attendanceModalRecord?._id || null);
       } else {
-        showBanner('error', data.message || 'Failed to submit adjustment.');
+        showBanner('error', data.message || 'Failed to send adjustment request.');
       }
     } catch (err) {
       console.error('Adjustment error:', err);
-      showBanner('error', 'Network error submitting adjustment.');
+      showBanner('error', 'Network error sending adjustment request.');
     } finally {
       setSaving(false);
     }
@@ -454,36 +516,6 @@ export default function Payroll() {
     }
   };
 
-  const handleSendMessage = async (e) => {
-    e.preventDefault();
-    if (!activeRecord || !chatText.trim()) return;
-
-    setSaving(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/payroll/${activeRecord._id}/message`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          text: chatText.trim(),
-          adjId: selectedAdjIdForMsg || undefined,
-          dayDate: !selectedAdjIdForMsg && perDayNoteDate ? perDayNoteDate : undefined,
-        }),
-      });
-      if (res.ok) {
-        setChatText('');
-        await fetchPayrolls(activeRecord._id, attendanceModalRecord?._id || null);
-      } else {
-        const data = await res.json();
-        showBanner('error', data.message || 'Failed to send message.');
-      }
-    } catch (err) {
-      console.error('Message error:', err);
-      showBanner('error', 'Network error sending message.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const availableMonths = getAvailableMonthsForYear(selectedYear);
 
   return (
@@ -495,8 +527,7 @@ export default function Payroll() {
             <Calculator size={26} /> Automated Payroll Engine
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Per-Day = Base ÷ 30 • Half Day only on ~4–4.5h shift (0.5d cut) • Click employee for {selectedMonth}{' '}
-            {selectedYear} sheet.
+            Per-Day = Base ÷ 30 • 8.5h+ / Normal / Half Day (Orange) / Absent (Red) / Paid Leave (Indigo).
           </p>
         </div>
 
@@ -566,7 +597,7 @@ export default function Payroll() {
                   Employee (Click for Sheet)
                 </th>
                 <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
-                  8h+ / Normal / Half &amp; Absent
+                  8.5h+ / Normal / Half &amp; Absent
                 </th>
                 <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                   Base Salary (÷30)
@@ -615,13 +646,14 @@ export default function Payroll() {
                       <td className="px-4 py-4 whitespace-nowrap text-xs">
                         <div className="flex flex-col gap-0.5">
                           <span className="font-bold text-emerald-700">
-                            8h+ (8.5h+): {row.presentDays}
+                            8.5h+: {row.presentDays} • Normal: {row.normalShiftDays ?? 0}
                           </span>
-                          <span className="font-semibold text-slate-700">
-                            Normal / Flex: {row.normalShiftDays ?? 0}
+                          <span className="font-bold text-orange-600">
+                            Half Day: {row.halfDaysCount ?? 0} •{' '}
+                            <span className="text-red-600">Absent: {row.absentCount ?? row.underEightHourDays ?? 0}</span>
                           </span>
-                          <span className="text-red-600 font-bold">
-                            Half Day (4–4.5h): {row.halfDaysCount ?? 0} • Absent/Short: {row.underEightHourDays}
+                          <span className="font-bold text-indigo-700">
+                            Paid Leave: {row.approvedPaidLeaves}/1
                           </span>
                         </div>
                       </td>
@@ -703,7 +735,7 @@ export default function Payroll() {
                                   <div>
                                     <div>Adjust & Approve</div>
                                     <div className="text-[10px] font-normal text-slate-500">
-                                      Incentives, day adj & chat
+                                      Incentives & adjustments
                                     </div>
                                   </div>
                                 </button>
@@ -717,7 +749,7 @@ export default function Payroll() {
                             className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-xl shadow-sm transition-colors cursor-pointer"
                           >
                             <SlidersHorizontal size={14} />
-                            Request Adj / Chat
+                            Request Adj
                           </button>
                         )}
                       </td>
@@ -882,31 +914,35 @@ export default function Payroll() {
               )}
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 my-4">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 my-4">
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                <div className="text-[11px] font-bold text-emerald-700 uppercase">Present (8h+)</div>
-                <div className="text-xl font-extrabold text-emerald-800 mt-0.5">
+                <div className="text-[10px] font-bold text-emerald-700 uppercase">8.5h+ Days</div>
+                <div className="text-lg font-extrabold text-emerald-800 mt-0.5">
                   {attendanceModalRecord.presentDays}
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-slate-100 border border-slate-200">
-                <div className="text-[11px] font-bold text-slate-700 uppercase">Normal / Flex</div>
-                <div className="text-xl font-extrabold text-slate-800 mt-0.5">
+                <div className="text-[10px] font-bold text-slate-700 uppercase">Normal Days</div>
+                <div className="text-lg font-extrabold text-slate-800 mt-0.5">
                   {attendanceModalRecord.normalShiftDays ?? 0}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
-                <div className="text-[11px] font-bold text-amber-700 uppercase">Half Days (4–4.5h)</div>
-                <div className="text-xl font-extrabold text-amber-800 mt-0.5">
+              <div className="p-3 rounded-xl bg-orange-50 border border-orange-200">
+                <div className="text-[10px] font-bold text-orange-700 uppercase">Half Day</div>
+                <div className="text-lg font-extrabold text-orange-800 mt-0.5">
                   {attendanceModalRecord.halfDaysCount ?? 0}
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-red-50 border border-red-200">
-                <div className="text-[11px] font-bold text-red-700 uppercase">
-                  LWP Cut ({attendanceModalRecord.lwpDays}d)
+                <div className="text-[10px] font-bold text-red-700 uppercase">Absent</div>
+                <div className="text-lg font-extrabold text-red-800 mt-0.5">
+                  {attendanceModalRecord.absentCount ?? attendanceModalRecord.underEightHourDays ?? 0}
                 </div>
-                <div className="text-xl font-extrabold text-red-800 mt-0.5">
-                  - {formatINR(attendanceModalRecord.lwpDeduction)}
+              </div>
+              <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
+                <div className="text-[10px] font-bold text-indigo-700 uppercase">Paid Leave</div>
+                <div className="text-lg font-extrabold text-indigo-800 mt-0.5">
+                  {attendanceModalRecord.approvedPaidLeaves} / 1
                 </div>
               </div>
             </div>
@@ -926,20 +962,19 @@ export default function Payroll() {
                   {(attendanceModalRecord.dailyLogs || []).length > 0 ? (
                     attendanceModalRecord.dailyLogs.map((log, i) => {
                       const bucket = getBucketCategory(log);
-                      const isFull = bucket === 'full';
-                      const isNormal = bucket === 'normal';
-                      const isHalf = bucket === 'half';
                       return (
                         <tr
                           key={log._id || i}
                           className={
-                            isFull
+                            bucket === 'eight_plus'
                               ? 'bg-emerald-50/50'
-                              : isNormal
-                              ? 'bg-white'
-                              : isHalf
-                              ? 'bg-amber-50/60'
-                              : 'bg-red-50/60'
+                              : bucket === 'paid_leave'
+                              ? 'bg-indigo-50/50'
+                              : bucket === 'half'
+                              ? 'bg-orange-50/60'
+                              : bucket === 'absent'
+                              ? 'bg-red-50/60'
+                              : 'bg-white'
                           }
                         >
                           <td className="px-4 py-2.5 font-bold text-slate-800 whitespace-nowrap">
@@ -955,21 +990,25 @@ export default function Payroll() {
                             {log.workedFormatted}
                           </td>
                           <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                            {isFull ? (
+                            {bucket === 'eight_plus' ? (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 uppercase">
-                                Present
+                                8.5h+
                               </span>
-                            ) : isNormal ? (
-                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 uppercase">
-                                {log.status}
+                            ) : bucket === 'paid_leave' ? (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 uppercase">
+                                Paid Leave
                               </span>
-                            ) : isHalf ? (
-                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 uppercase">
-                                Half Day • 0.5d Cut
+                            ) : bucket === 'half' ? (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-orange-100 text-orange-800 uppercase">
+                                Half Day
+                              </span>
+                            ) : bucket === 'absent' ? (
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-100 text-red-700 uppercase">
+                                Absent
                               </span>
                             ) : (
-                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-red-100 text-red-700 uppercase">
-                                Absent • 1d Cut
+                              <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 uppercase">
+                                Normal
                               </span>
                             )}
                           </td>
@@ -991,7 +1030,7 @@ export default function Payroll() {
         </div>
       )}
 
-      {/* DRAWER / MODAL FOR EMPLOYEE & FOUNDER */}
+      {/* DRAWER / MODAL FOR FOUNDER & EMPLOYEE */}
       {activeRecord && (
         <div className="fixed inset-0 z-[74] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 relative my-auto">
@@ -1015,56 +1054,137 @@ export default function Payroll() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-5">
-              {/* Left Column */}
+              {/* Left Column: Incentive + Adjustment (Founder) OR Request Adjustment (Employee) */}
               <div className="space-y-5">
                 {isManagement ? (
-                  <form
-                    onSubmit={handleSaveIncentive}
-                    className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
-                  >
-                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] flex items-center gap-1.5">
-                      <IndianRupee size={14} /> Incentive
-                    </h4>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Incentive Amount (₹)
-                      </label>
-                      <input
-                        type="number"
-                        value={incentivesInput}
-                        onChange={(e) => setIncentivesInput(e.target.value)}
-                        placeholder="0"
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-emerald-700"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Reason
-                      </label>
-                      <input
-                        type="text"
-                        value={incentiveNoteInput}
-                        onChange={(e) => setIncentiveNoteInput(e.target.value)}
-                        placeholder="Reason for incentive"
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="w-full py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-lg cursor-pointer"
+                  <>
+                    {/* Incentive Box */}
+                    <form
+                      onSubmit={handleSaveIncentive}
+                      className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
                     >
-                      {saving ? 'Saving...' : 'Save Incentive'}
-                    </button>
-                  </form>
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] flex items-center gap-1.5">
+                        <IndianRupee size={14} /> Incentive
+                      </h4>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                          Amount (₹)
+                        </label>
+                        <input
+                          type="number"
+                          value={incentivesInput}
+                          onChange={(e) => setIncentivesInput(e.target.value)}
+                          placeholder="0"
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-emerald-700"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                          Reason
+                        </label>
+                        <input
+                          type="text"
+                          value={incentiveNoteInput}
+                          onChange={(e) => setIncentiveNoteInput(e.target.value)}
+                          placeholder="Reason for incentive"
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="w-full py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-lg cursor-pointer"
+                      >
+                        {saving ? 'Saving...' : 'Save'}
+                      </button>
+                    </form>
+
+                    {/* Adjustment Box (Adjust / Deduct / Adjust Deduct) */}
+                    <form
+                      onSubmit={handleFounderSaveAdjustment}
+                      className="p-4 rounded-xl bg-blue-50/40 border border-blue-100 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d]">
+                          Adjustment
+                        </h4>
+                        <select
+                          value={founderAdjMode}
+                          onChange={(e) => setFounderAdjMode(e.target.value)}
+                          className="px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-[11px] font-bold text-slate-700"
+                        >
+                          <option value="Adjust">Adjust</option>
+                          <option value="Deduct">Deduct</option>
+                          <option value="Adjust Deduct">Adjust Deduct</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                          Date
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            required
+                            value={founderAdjDate}
+                            onChange={(e) => setFounderAdjDate(e.target.value)}
+                            placeholder="e.g., 14 Dec 2026"
+                            className="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                          />
+                          <input
+                            type="date"
+                            aria-label="Pick date"
+                            onChange={(e) => setFounderAdjDate(formatDatePickerToLabel(e.target.value))}
+                            className="px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-700 cursor-pointer"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                          Amount (₹)
+                        </label>
+                        <input
+                          type="number"
+                          value={founderAdjAmount}
+                          onChange={(e) => setFounderAdjAmount(e.target.value)}
+                          placeholder="0"
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                          Reason
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={founderAdjReason}
+                          onChange={(e) => setFounderAdjReason(e.target.value)}
+                          placeholder="Reason..."
+                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="w-full py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-lg cursor-pointer"
+                      >
+                        {saving ? 'Saving...' : 'Save'}
+                      </button>
+                    </form>
+                  </>
                 ) : (
-                  /* Employee Date Adjustment ("Why to Adjust") with Manual Input + Calendar Picker */
+                  /* Employee Adjustment Request */
                   <form
                     onSubmit={handleAddDayAdjustment}
                     className="p-4 rounded-xl bg-blue-50/40 border border-blue-100 space-y-3"
                   >
                     <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] flex items-center gap-1.5">
-                      <Clock size={14} /> Date Adjustment ("Why to Adjust")
+                      <Clock size={14} /> Adjustment Request
                     </h4>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -1089,10 +1209,10 @@ export default function Payroll() {
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                        Why to Adjust
+                        Reason
                       </label>
                       <textarea
-                        rows="2"
+                        rows="3"
                         required
                         value={adjReason}
                         onChange={(e) => setAdjReason(e.target.value)}
@@ -1105,160 +1225,92 @@ export default function Payroll() {
                       disabled={saving}
                       className="w-full py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white text-xs font-bold rounded-lg cursor-pointer"
                     >
-                      Submit Adjustment Request
+                      {saving ? 'Sending...' : 'Send Adjustment Request'}
                     </button>
                   </form>
                 )}
-
-                {/* Day Notes & Adjustments List */}
-                <div className="space-y-2.5">
-                  <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                    Day Notes ({activeRecord.dayAdjustments?.length || 0})
-                  </h4>
-                  {(activeRecord.dayAdjustments || []).length > 0 ? (
-                    activeRecord.dayAdjustments.map((adj) => (
-                      <div
-                        key={adj._id}
-                        className="p-3 rounded-xl border border-slate-200 bg-white text-xs space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-slate-800">{adj.date}</span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                              adj.status === 'Approved'
-                                ? 'bg-green-100 text-green-800'
-                                : adj.status === 'Rejected'
-                                ? 'bg-red-100 text-red-800'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {adj.status}
-                          </span>
-                        </div>
-                        <p className="text-slate-700 italic">"{adj.reason}"</p>
-
-                        {isManagement && adj.status === 'Pending' && (
-                          <div className="pt-1 space-y-2 border-t border-slate-100">
-                            <input
-                              type="text"
-                              value={reviewNotes[adj._id] || ''}
-                              onChange={(e) =>
-                                setReviewNotes((prev) => ({ ...prev, [adj._id]: e.target.value }))
-                              }
-                              placeholder="Reply"
-                              className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-[11px]"
-                            />
-                            <div className="flex gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleReviewAdjustment(adj._id, 'Approved')}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg font-bold text-[11px] hover:bg-emerald-600 hover:text-white cursor-pointer"
-                              >
-                                <CheckCircle2 size={12} /> Approve
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleReviewAdjustment(adj._id, 'Rejected')}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg font-bold text-[11px] hover:bg-red-600 hover:text-white cursor-pointer"
-                              >
-                                <XCircle size={12} /> Reject
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    ))
-                  ) : (
-                    <p className="text-xs text-slate-400">No day notes yet.</p>
-                  )}
-                </div>
               </div>
 
-              {/* Right Column: Two-Way Per-Day Dialogue Box */}
-              <div className="flex flex-col rounded-xl border border-slate-200 bg-slate-50/60 p-4 h-full min-h-[380px]">
-                <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] flex items-center gap-1.5 mb-3 pb-2 border-b border-slate-200">
-                  <MessageSquare size={14} /> Per-Day Dialogue
+              {/* Right Column: Adjustment Requests, Founder Reply & Approve / Reject */}
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4 h-fit max-h-[520px] overflow-y-auto">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] pb-2 border-b border-slate-200">
+                  Adjustment Requests ({activeRecord.dayAdjustments?.length || 0})
                 </h4>
 
-                <div className="flex-1 space-y-2.5 overflow-y-auto max-h-72 pr-1 mb-3">
-                  {(activeRecord.threadMessages || []).length > 0 ? (
-                    activeRecord.threadMessages.map((msg, idx) => {
-                      const isSelf = msg.sender?.toString() === userInfo?._id;
-                      return (
-                        <div
-                          key={msg._id || idx}
-                          className={`p-3 rounded-xl text-xs max-w-[88%] ${
-                            isSelf
-                              ? 'ml-auto bg-[#084e8d] text-white'
-                              : 'mr-auto bg-white border border-slate-200 text-slate-800'
+                {(activeRecord.dayAdjustments || []).length > 0 ? (
+                  activeRecord.dayAdjustments.map((adj) => (
+                    <div
+                      key={adj._id}
+                      className="p-3 rounded-xl border border-slate-200 bg-white text-xs space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-800">
+                          {adj.date} • {adj.adjustmentType}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            adj.status === 'Approved'
+                              ? 'bg-green-100 text-green-800'
+                              : adj.status === 'Rejected'
+                              ? 'bg-red-100 text-red-800'
+                              : 'bg-amber-100 text-amber-800'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-3 mb-1">
-                            <span className="font-bold text-[11px]">
-                              {msg.senderName} ({msg.senderRole})
-                            </span>
-                          </div>
-                          <p className="leading-relaxed">{msg.text}</p>
+                          {adj.status}
+                        </span>
+                      </div>
+
+                      {Number(adj.amountAdjustment || 0) !== 0 && (
+                        <div className="font-bold text-slate-700">
+                          Amount: {adj.amountAdjustment >= 0 ? '+' : ''}
+                          {formatINR(adj.amountAdjustment)}
                         </div>
-                      );
-                    })
-                  ) : (
-                    <div className="text-center text-xs text-slate-400 py-10">
-                      No messages yet.
+                      )}
+
+                      <p className="text-slate-700 italic">"{adj.reason}"</p>
+
+                      {adj.adminNote && (
+                        <p className="text-[11px] font-semibold text-[#084e8d] bg-blue-50 px-2.5 py-1.5 rounded-lg">
+                          Reply: {adj.adminNote}
+                        </p>
+                      )}
+
+                      {isManagement && adj.status === 'Pending' && (
+                        <div className="pt-2 space-y-2 border-t border-slate-100">
+                          <input
+                            type="text"
+                            value={reviewNotes[adj._id] || ''}
+                            onChange={(e) =>
+                              setReviewNotes((prev) => ({ ...prev, [adj._id]: e.target.value }))
+                            }
+                            placeholder="Reply"
+                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-[11px]"
+                          />
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleReviewAdjustment(adj._id, 'Approved')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg font-bold text-[11px] hover:bg-emerald-600 hover:text-white cursor-pointer"
+                            >
+                              <CheckCircle2 size={12} /> Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleReviewAdjustment(adj._id, 'Rejected')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg font-bold text-[11px] hover:bg-red-600 hover:text-white cursor-pointer"
+                            >
+                              <XCircle size={12} /> Reject
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-
-                <form onSubmit={handleSendMessage} className="space-y-2 pt-2 border-t border-slate-200">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <select
-                      value={perDayNoteDate}
-                      onChange={(e) => setPerDayNoteDate(e.target.value)}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px] font-semibold text-slate-700"
-                    >
-                      <option value="">Select Day</option>
-                      {(activeRecord.dailyLogs || []).map((lg) => (
-                        <option key={lg._id || lg.date} value={lg.date}>
-                          {lg.date} ({lg.clockInTime} - {lg.clockOutTime})
-                        </option>
-                      ))}
-                    </select>
-
-                    {(activeRecord.dayAdjustments || []).length > 0 && (
-                      <select
-                        value={selectedAdjIdForMsg}
-                        onChange={(e) => setSelectedAdjIdForMsg(e.target.value)}
-                        className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-[11px] text-slate-700"
-                      >
-                        <option value="">General Day Thread</option>
-                        {activeRecord.dayAdjustments.map((a) => (
-                          <option key={a._id} value={a._id}>
-                            {a.date} ({a.status})
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={chatText}
-                      onChange={(e) => setChatText(e.target.value)}
-                      placeholder={
-                        isManagement ? 'Send message to employee' : 'Write a message...'
-                      }
-                      className="flex-1 px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs outline-none focus:ring-2 focus:ring-[#084e8d]/30"
-                    />
-                    <button
-                      type="submit"
-                      disabled={saving}
-                      className="px-3.5 py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      <Send size={14} /> Send
-                    </button>
-                  </div>
-                </form>
+                  ))
+                ) : (
+                  <p className="text-xs text-slate-400 py-8 text-center">
+                    No adjustment requests yet.
+                  </p>
+                )}
               </div>
             </div>
           </div>

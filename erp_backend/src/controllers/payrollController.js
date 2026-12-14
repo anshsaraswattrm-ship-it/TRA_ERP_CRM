@@ -4,16 +4,14 @@ const Leave = require('../models/Leave');
 const User = require('../models/User');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sept', 'Oct', 'Nov', 'Dec'];
-const EIGHT_PLUS_THRESHOLD = 8.5;   // >= 8h 30m counts as 8h+
-const MIN_FULL_SHIFT_HOURS = 8.0;   // >= 8h to < 8.5h is Normal full shift
-const HALF_DAY_MIN_HOURS = 3.75;    // ~3h 45m to 4h 45m (e.g. 10-2 or 2-6) = Half Day (0.5 cut)
+const EIGHT_PLUS_THRESHOLD = 8.5;   // >= 8h 30m counts as 8.5h+
+const HALF_DAY_MIN_HOURS = 3.75;    // ~3h 45m to 4h 45m -> Half Day (0.5 cut)
 const HALF_DAY_MAX_HOURS = 4.75;
 const SALARY_DIVISOR_DAYS = 30;     // Per-day salary = baseSalary / 30
 
 const isManagementRole = (role = '') =>
   ['Super Admin', 'Founder and Director', 'Manager'].includes(role);
 
-// Enforce Dec 2026 as the starting month of Payroll Engine
 const isBeforePayrollStart = (month, year) => {
   const y = Number(year);
   const mIdx = MONTHS.indexOf(month);
@@ -22,7 +20,19 @@ const isBeforePayrollStart = (month, year) => {
   return false;
 };
 
-// Parse "10:15 AM" / "6:45 PM" into minutes from midnight
+const toAttendanceDateStr = (isoOrDateStr) => {
+  if (!isoOrDateStr) return '';
+  if (/^\d{2}\s[A-Za-z]{3,4}\s\d{4}$/.test(isoOrDateStr.trim())) {
+    return isoOrDateStr.trim();
+  }
+  const d = new Date(isoOrDateStr);
+  if (isNaN(d.getTime())) return isoOrDateStr;
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = MONTHS[d.getMonth()];
+  const year = d.getFullYear();
+  return `${day} ${month} ${year}`;
+};
+
 const parseTimeToMinutes = (timeStr) => {
   if (!timeStr || timeStr === '--:--') return null;
   const parts = timeStr.trim().split(' ');
@@ -53,12 +63,10 @@ const formatHoursMinutes = (decimalHours) => {
 const recalculatePayrollTotals = (payroll) => {
   const perDayRate = Number(payroll.baseSalary || 0) / SALARY_DIVISOR_DAYS;
 
-  // Approved day adjustments sum (+ or - INR)
   const approvedAdjSum = (payroll.dayAdjustments || [])
     .filter((adj) => adj.status === 'Approved')
     .reduce((acc, adj) => acc + Number(adj.amountAdjustment || 0), 0);
 
-  // Raw deduction days from actual attendance logs (Absent = 1, Half Day 4-4.5h = 0.5)
   const rawDeductionDays = Number(payroll.rawDeductionDays || 0);
   const waivedDaysCount = Number(payroll.waivedByAdjDays || 0);
   const effectivePaidLeaves = Math.min(Number(payroll.approvedPaidLeaves || 0), 1);
@@ -82,10 +90,33 @@ const recalculatePayrollTotals = (payroll) => {
   );
 };
 
-// Sync or fetch monthly payroll + detailed daily attendance breakdown
 const buildOrSyncPayrollForUser = async (targetUser, month, year, existingDoc = null) => {
   const monthIdx = MONTHS.indexOf(month);
   const allLogs = await Attendance.find({ employee: targetUser._id });
+
+  const leaves = await Leave.find({ employee: targetUser._id, status: 'Approved' });
+  let approvedPaidLeaveQuotaUsed = 0;
+  const approvedShortLeaveDates = new Map();
+  const approvedPaidLeaveDates = new Set();
+
+  leaves.forEach((lv) => {
+    const d = new Date(lv.startDate);
+    if (!isNaN(d.getTime()) && d.getFullYear() === Number(year) && d.getMonth() === monthIdx) {
+      const lType = (lv.leaveType || '').toLowerCase();
+      if (lType.includes('short')) {
+        const formattedDate = toAttendanceDateStr(lv.startDate);
+        approvedShortLeaveDates.set(
+          formattedDate,
+          lv.waiveDeductionNote || 'Approved Short Leave'
+        );
+      } else if (lType.includes('paid')) {
+        const isHalfLeave = lType.includes('half');
+        const leaveUnits = isHalfLeave ? 0.5 : Number(lv.daysCount || 1);
+        approvedPaidLeaveQuotaUsed += leaveUnits;
+        approvedPaidLeaveDates.add(toAttendanceDateStr(lv.startDate));
+      }
+    }
+  });
 
   const monthLogs = allLogs
     .filter((log) => {
@@ -102,11 +133,13 @@ const buildOrSyncPayrollForUser = async (targetUser, month, year, existingDoc = 
       return dayA - dayB;
     });
 
-  let presentDays = 0;        // >= 8.5h (8h+)
-  let normalShiftDays = 0;    // 8.0h to 8.49h + late/early flex days without auto half-day
-  let halfDaysCount = 0;      // Only when worked ~4 to 4.5h (or Unpaid Half Day) -> 0.5 day cut
-  let underEightHourDays = 0; // Absent or ~4-4.5h half-day count
-  let rawDeductionDays = 0;   // Exact days to deduct (1 for Absent, 0.5 for ~4-4.5h Half Day)
+  let presentDays = 0;        // >= 8.5h
+  let normalShiftDays = 0;    // Normal days
+  let halfDaysCount = 0;      // Half days (Orange)
+  let absentCount = 0;        // Absent days (Red)
+  let paidLeaveDaysCount = 0; // Paid leave days (Indigo)
+  let underEightHourDays = 0;
+  let rawDeductionDays = 0;
 
   const deductionDateUnits = new Map();
 
@@ -118,30 +151,49 @@ const buildOrSyncPayrollForUser = async (targetUser, month, year, existingDoc = 
       log.clockOutTime !== '--:--';
 
     const hrs = hasBothTimes ? calculateWorkedHours(log.clockInTime, log.clockOutTime) : 0;
-    let bucket = 'normal'; // 'full' (>=8.5h), 'normal' (standard / late / early without half-day), 'half' (~4-4.5h), 'short' (Absent)
+    let bucket = 'normal';
     let dayCut = 0;
+    let displayStatus = log.status || 'Normal';
 
     const isFourToFourHalfShift =
       hasBothTimes && hrs >= HALF_DAY_MIN_HOURS && hrs <= HALF_DAY_MAX_HOURS;
+    const hasApprovedShortLeave = approvedShortLeaveDates.has(log.date);
+    const hasApprovedPaidLeave =
+      approvedPaidLeaveDates.has(log.date) ||
+      (log.status || '').toLowerCase().includes('paid leave');
 
-    if (log.status === 'Absent') {
+    if (hasApprovedPaidLeave && paidLeaveDaysCount < 1) {
+      paidLeaveDaysCount += 1;
+      dayCut = 0;
+      bucket = 'paid_leave';
+      displayStatus = 'Paid Leave';
+    } else if (hasApprovedShortLeave) {
+      normalShiftDays += 1;
+      dayCut = 0;
+      bucket = 'normal';
+      displayStatus = `Short Leave (${approvedShortLeaveDates.get(log.date)})`;
+    } else if (log.status === 'Absent') {
+      absentCount += 1;
       underEightHourDays += 1;
       dayCut = 1.0;
-      bucket = 'short';
+      bucket = 'absent';
+      displayStatus = 'Absent';
     } else if (log.status === 'Unpaid Half Day' || isFourToFourHalfShift) {
       halfDaysCount += 1;
       underEightHourDays += 1;
       dayCut = 0.5;
       bucket = 'half';
+      displayStatus = 'Half Day';
     } else if (hasBothTimes && hrs >= EIGHT_PLUS_THRESHOLD) {
       presentDays += 1;
       dayCut = 0;
-      bucket = 'full';
+      bucket = 'eight_plus';
+      displayStatus = '8.5h+';
     } else {
-      // Late arrival, early logout (outside 4-4.5h half day), or normal shift -> no automatic half-day cut
       normalShiftDays += 1;
       dayCut = 0;
       bucket = 'normal';
+      displayStatus = log.status || 'Normal';
     }
 
     if (dayCut > 0) {
@@ -154,27 +206,12 @@ const buildOrSyncPayrollForUser = async (targetUser, month, year, existingDoc = 
       date: log.date,
       clockInTime: log.clockInTime || '--:--',
       clockOutTime: log.clockOutTime || '--:--',
-      status: log.status || 'Present',
+      status: displayStatus,
       workedHours: hrs,
       workedFormatted: formatHoursMinutes(hrs),
       dayCut,
       bucket,
     };
-  });
-
-  // Check Approved Leaves in Leave Action Center for this month
-  const leaves = await Leave.find({ employee: targetUser._id, status: 'Approved' });
-  let approvedPaidLeaveQuotaUsed = 0;
-
-  leaves.forEach((lv) => {
-    const d = new Date(lv.startDate);
-    if (!isNaN(d.getTime()) && d.getFullYear() === Number(year) && d.getMonth() === monthIdx) {
-      const isHalfLeave = (lv.leaveType || '').toLowerCase().includes('half');
-      const leaveUnits = isHalfLeave ? 0.5 : Number(lv.daysCount || 1);
-      if ((lv.leaveType || '').toLowerCase().includes('paid')) {
-        approvedPaidLeaveQuotaUsed += leaveUnits;
-      }
-    }
   });
 
   const payroll =
@@ -193,7 +230,10 @@ const buildOrSyncPayrollForUser = async (targetUser, month, year, existingDoc = 
   }
   payroll.presentDays = presentDays;
   payroll.underEightHourDays = underEightHourDays;
-  payroll.approvedPaidLeaves = Math.min(approvedPaidLeaveQuotaUsed, 1);
+  payroll.approvedPaidLeaves = Math.min(
+    Math.max(approvedPaidLeaveQuotaUsed, paidLeaveDaysCount),
+    1
+  );
 
   let waivedByAdjDays = 0;
   (payroll.dayAdjustments || []).forEach((adj) => {
@@ -212,12 +252,12 @@ const buildOrSyncPayrollForUser = async (targetUser, month, year, existingDoc = 
   const obj = populated.toObject();
   obj.normalShiftDays = normalShiftDays;
   obj.halfDaysCount = halfDaysCount;
+  obj.absentCount = absentCount;
   obj.perDayRate = Math.round(Number(payroll.baseSalary || 0) / SALARY_DIVISOR_DAYS);
   obj.dailyLogs = dailyLogs;
   return obj;
 };
 
-// GET /api/payroll?month=Dec&year=2026
 const getPayrolls = async (req, res) => {
   try {
     const now = new Date();
@@ -259,7 +299,6 @@ const getPayrolls = async (req, res) => {
   }
 };
 
-// PUT /api/payroll/base-salary/:userId
 const updateEmployeeBaseSalary = async (req, res) => {
   try {
     if (!isManagementRole(req.user.role)) {
@@ -316,7 +355,6 @@ const updateEmployeeBaseSalary = async (req, res) => {
   }
 };
 
-// PUT /api/payroll/:id/manage
 const updatePayrollMeta = async (req, res) => {
   try {
     if (!isManagementRole(req.user.role)) {
@@ -348,7 +386,6 @@ const updatePayrollMeta = async (req, res) => {
   }
 };
 
-// POST /api/payroll/:id/day-adjustment
 const addDayAdjustment = async (req, res) => {
   try {
     const { date, workedHours, requiredHours, adjustmentType, amountAdjustment, reason } = req.body;
@@ -364,7 +401,7 @@ const addDayAdjustment = async (req, res) => {
     }
 
     if (!date || !reason) {
-      return res.status(400).json({ message: 'Date and adjustment reason ("why to adjust") are required.' });
+      return res.status(400).json({ message: 'Date and reason are required.' });
     }
 
     const autoStatus = isManagementRole(req.user.role) && req.body.autoApprove ? 'Approved' : 'Pending';
@@ -373,7 +410,7 @@ const addDayAdjustment = async (req, res) => {
       date,
       workedHours: Number(workedHours || 0),
       requiredHours: Number(requiredHours || EIGHT_PLUS_THRESHOLD),
-      adjustmentType: adjustmentType || 'Extra Hours Offset',
+      adjustmentType: adjustmentType || 'Full Day Credit',
       amountAdjustment: Number(amountAdjustment || 0),
       reason,
       status: autoStatus,
@@ -394,13 +431,12 @@ const addDayAdjustment = async (req, res) => {
       payroll
     );
 
-    res.status(201).json({ message: 'Day adjustment request added.', payroll: synced });
+    res.status(201).json({ message: 'Adjustment saved.', payroll: synced });
   } catch (error) {
-    res.status(500).json({ message: 'Server error adding day adjustment', error: error.message });
+    res.status(500).json({ message: 'Server error adding adjustment', error: error.message });
   }
 };
 
-// PUT /api/payroll/:id/day-adjustment/:adjId/status
 const reviewDayAdjustment = async (req, res) => {
   try {
     if (!isManagementRole(req.user.role)) {
@@ -448,7 +484,6 @@ const reviewDayAdjustment = async (req, res) => {
   }
 };
 
-// POST /api/payroll/:id/message (Supports general thread OR per-day Late/Early Leave dialogue)
 const postPayrollMessage = async (req, res) => {
   try {
     const { text, adjId, dayDate } = req.body;
@@ -477,24 +512,6 @@ const postPayrollMessage = async (req, res) => {
       const adj = payroll.dayAdjustments.id(adjId);
       if (!adj) return res.status(404).json({ message: 'Adjustment item not found.' });
       adj.messages.push(msgObj);
-    } else if (dayDate) {
-      // Find existing adjustment for that specific day or create a per-day note entry
-      let targetAdj = (payroll.dayAdjustments || []).find((a) => a.date === dayDate);
-      if (!targetAdj) {
-        payroll.dayAdjustments.push({
-          date: dayDate,
-          workedHours: 0,
-          requiredHours: EIGHT_PLUS_THRESHOLD,
-          adjustmentType: 'Founder Waiver',
-          amountAdjustment: 0,
-          reason: text.trim(),
-          status: 'Pending',
-          messages: [msgObj],
-        });
-      } else {
-        targetAdj.messages.push(msgObj);
-      }
-      payroll.threadMessages.push(msgObj);
     } else {
       payroll.threadMessages.push(msgObj);
     }

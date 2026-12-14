@@ -11,15 +11,29 @@ const calcDaysBetween = (startStr, endStr) => {
 // POST /api/leaves/apply
 const applyLeave = async (req, res) => {
   try {
-    const { leaveType, startDate, endDate, reason, waiveDeductionNote } = req.body;
+    const { leaveType, startDate, endDate, shortLeaveTime, reason, waiveDeductionNote } = req.body;
+    const isShortLeave = (leaveType || '').toLowerCase().includes('short');
+
     const finalStart = startDate || req.body.date;
-    const finalEnd = endDate || startDate || req.body.date;
+    const finalEnd = isShortLeave ? finalStart : endDate || startDate || req.body.date;
 
     if (!finalStart || !reason) {
       return res.status(400).json({ message: 'Date and reason are required.' });
     }
 
-    const daysCount = calcDaysBetween(finalStart, finalEnd);
+    if (isShortLeave && !shortLeaveTime) {
+      return res.status(400).json({ message: 'Please specify the time you are leaving for Short Leave.' });
+    }
+
+    const daysCount = isShortLeave ? 0 : calcDaysBetween(finalStart, finalEnd);
+
+    const noteParts = [];
+    if (isShortLeave && shortLeaveTime) {
+      noteParts.push(`Leaving Time: ${shortLeaveTime}`);
+    }
+    if (waiveDeductionNote && waiveDeductionNote.trim()) {
+      noteParts.push(waiveDeductionNote.trim());
+    }
 
     const leave = await Leave.create({
       employee: req.user._id,
@@ -29,7 +43,7 @@ const applyLeave = async (req, res) => {
       endDate: finalEnd,
       daysCount,
       reason,
-      waiveDeductionNote: waiveDeductionNote || '',
+      waiveDeductionNote: noteParts.join(' • '),
     });
 
     res.status(201).json({ message: 'Leave request submitted successfully.', leave });

@@ -1,7 +1,17 @@
 import { useState, useEffect } from 'react';
-import { Calendar, CheckCircle2, XCircle, FileText, Loader2 } from 'lucide-react';
+import { Calendar, CheckCircle2, XCircle, FileText, Loader2, Clock } from 'lucide-react';
 
 const API_BASE = 'https://tra-erp-crm.onrender.com';
+
+const formatTime12Hour = (time24) => {
+  if (!time24 || !time24.includes(':')) return time24;
+  const [hStr, mStr] = time24.split(':');
+  let h = Number(hStr);
+  if (isNaN(h)) return time24;
+  const suffix = h >= 12 ? 'PM' : 'AM';
+  h = h % 12 || 12;
+  return `${String(h).padStart(2, '0')}:${mStr} ${suffix}`;
+};
 
 export default function LeaveCenter() {
   const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
@@ -13,12 +23,15 @@ export default function LeaveCenter() {
   const [leaveType, setLeaveType] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [shortLeaveTime, setShortLeaveTime] = useState('');
   const [reason, setReason] = useState('');
   const [waiveNote, setWaiveNote] = useState('');
 
-  const [banner, setBanner] = useState(null); // { type: 'success' | 'error', text: string }
+  const [banner, setBanner] = useState(null);
   const [myLeaves, setMyLeaves] = useState([]);
   const [allLeaves, setAllLeaves] = useState([]);
+
+  const isShortLeave = leaveType === 'Short Leave';
 
   const getAuthHeaders = () => ({
     'Content-Type': 'application/json',
@@ -60,10 +73,31 @@ export default function LeaveCenter() {
     }
   }, [userInfo?.token]);
 
+  const handleLeaveTypeChange = (val) => {
+    setLeaveType(val);
+    if (val === 'Short Leave' && startDate) {
+      setEndDate(startDate);
+    }
+  };
+
+  const handleStartDateChange = (val) => {
+    setStartDate(val);
+    if (isShortLeave) {
+      setEndDate(val);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!leaveType || !startDate || !endDate || !reason.trim()) {
-      showBanner('error', 'Please fill in leave type, start date, end date, and reason.');
+    const effectiveEndDate = isShortLeave ? startDate : endDate;
+
+    if (!leaveType || !startDate || !effectiveEndDate || !reason.trim()) {
+      showBanner('error', 'Please fill in leave type, date, and reason.');
+      return;
+    }
+
+    if (isShortLeave && !shortLeaveTime) {
+      showBanner('error', 'Please enter the time you are leaving for Short Leave.');
       return;
     }
 
@@ -76,7 +110,8 @@ export default function LeaveCenter() {
         body: JSON.stringify({
           leaveType,
           startDate,
-          endDate,
+          endDate: effectiveEndDate,
+          shortLeaveTime: isShortLeave ? formatTime12Hour(shortLeaveTime) : '',
           reason: reason.trim(),
           waiveDeductionNote: waiveNote.trim(),
         }),
@@ -88,6 +123,7 @@ export default function LeaveCenter() {
         setLeaveType('');
         setStartDate('');
         setEndDate('');
+        setShortLeaveTime('');
         setReason('');
         setWaiveNote('');
         fetchLeaves();
@@ -113,7 +149,7 @@ export default function LeaveCenter() {
       });
       const data = await res.json();
       if (res.ok) {
-        showBanner('success', `Leave request marked as ${status}.`);
+        showBanner('success', `Leave request marked as ${status} & synced with Payroll.`);
         fetchLeaves();
       } else {
         showBanner('error', data.message || 'Failed to update leave status.');
@@ -135,7 +171,7 @@ export default function LeaveCenter() {
           Leave Action Center
         </h2>
         <p className="text-xs sm:text-sm text-slate-500 mt-1 sm:mt-2">
-          Manage your leave applications and team approvals.
+          Manage your leave applications and team approvals. Approved leaves sync automatically with Payroll Engine.
         </p>
       </div>
 
@@ -177,13 +213,14 @@ export default function LeaveCenter() {
               <select
                 required
                 value={leaveType}
-                onChange={(e) => setLeaveType(e.target.value)}
+                onChange={(e) => handleLeaveTypeChange(e.target.value)}
                 className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none"
               >
                 <option value="" disabled>
                   Select Leave Type
                 </option>
                 <option value="Paid Leave (1 p/m)">Paid Leave (1 p/m)</option>
+                <option value="Short Leave">Short Leave (Early Exit 1–2 hrs)</option>
                 <option value="Sick Leave (SL)">Sick Leave (SL)</option>
                 <option value="Half-Day Leave">Half-Day Leave</option>
                 <option value="Compensatory Off (Comp Off)">Compensatory Off (Comp Off)</option>
@@ -194,32 +231,63 @@ export default function LeaveCenter() {
               </select>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-4">
-              <div className="w-full sm:w-1/2">
-                <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">
-                  Start Date
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none"
-                />
+            {isShortLeave ? (
+              <div className="flex flex-col sm:flex-row gap-4">
+                <div className="w-full sm:w-1/2">
+                  <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">
+                    Date
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={startDate}
+                    onChange={(e) => handleStartDateChange(e.target.value)}
+                    className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none"
+                  />
+                </div>
+                <div className="w-full sm:w-1/2">
+                  <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">
+                    Leaving Time
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="time"
+                      required
+                      value={shortLeaveTime}
+                      onChange={(e) => setShortLeaveTime(e.target.value)}
+                      className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none"
+                    />
+                  </div>
+                </div>
               </div>
-              <div className="w-full sm:w-1/2">
-                <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">
-                  End Date
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none"
-                />
+            ) : (
+              <div className="flex flex-col sm:flex-row gap-4">
+                <div className="w-full sm:w-1/2">
+                  <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">
+                    Start Date
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={startDate}
+                    onChange={(e) => handleStartDateChange(e.target.value)}
+                    className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none"
+                  />
+                </div>
+                <div className="w-full sm:w-1/2">
+                  <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">
+                    End Date
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="block w-full px-4 py-2.5 sm:py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#084e8d]/20 focus:border-[#084e8d] transition-all outline-none"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             <div>
               <label className="block text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-widest mb-1.5">
@@ -297,76 +365,81 @@ export default function LeaveCenter() {
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {rows.length > 0 ? (
-                  rows.map((item) => (
-                    <tr key={item._id} className="hover:bg-slate-50/50 transition-colors">
-                      <td className="px-4 py-4 whitespace-nowrap">
-                        <div className="flex flex-col">
-                          <span className="font-bold text-slate-800 text-xs sm:text-sm">
-                            {item.employee?.name || userInfo?.name || 'Employee'}
-                          </span>
-                          <span className="text-[11px] sm:text-xs font-medium text-slate-500">
-                            {item.employee?.role || userInfo?.role || '-'} ({item.employeeId})
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-4">
-                        <div className="flex flex-col">
-                          <span className="font-semibold text-[#084e8d] text-[11px] sm:text-xs mb-0.5">
-                            {item.leaveType || 'Paid Leave'} • {item.daysCount || 1}d
-                          </span>
-                          <span className="text-slate-600 text-[11px] sm:text-xs">
-                            {item.startDate}
-                            {item.endDate && item.endDate !== item.startDate ? ` to ${item.endDate}` : ''}
-                          </span>
-                          <span className="text-slate-500 text-[11px] italic mt-0.5">{item.reason}</span>
-                          {item.waiveDeductionNote && (
-                            <span className="text-indigo-700 text-[10px] font-medium mt-0.5">
-                              Note: {item.waiveDeductionNote}
+                  rows.map((item) => {
+                    const isShortItem = (item.leaveType || '').toLowerCase().includes('short');
+                    return (
+                      <tr key={item._id} className="hover:bg-slate-50/50 transition-colors">
+                        <td className="px-4 py-4 whitespace-nowrap">
+                          <div className="flex flex-col">
+                            <span className="font-bold text-slate-800 text-xs sm:text-sm">
+                              {item.employee?.name || userInfo?.name || 'Employee'}
                             </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-4 whitespace-nowrap">
-                        <span
-                          className={`px-2.5 py-1 text-[10px] font-bold rounded-full uppercase ${
-                            item.status === 'Approved'
-                              ? 'bg-green-100 text-green-800'
-                              : item.status === 'Rejected'
-                              ? 'bg-red-100 text-red-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {item.status}
-                        </span>
-                      </td>
-                      {isAdmin && (
-                        <td className="px-4 py-4 whitespace-nowrap text-right">
-                          {item.status === 'Pending' ? (
-                            <div className="flex justify-end gap-2">
-                              <button
-                                type="button"
-                                disabled={actionId === item._id}
-                                onClick={() => handleAction(item._id, 'Approved')}
-                                className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-emerald-50 text-emerald-600 border border-emerald-200 rounded-lg hover:bg-emerald-500 hover:text-white transition-colors text-[11px] sm:text-xs font-bold shadow-sm cursor-pointer"
-                              >
-                                <CheckCircle2 size={14} /> Accept
-                              </button>
-                              <button
-                                type="button"
-                                disabled={actionId === item._id}
-                                onClick={() => handleAction(item._id, 'Rejected')}
-                                className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-[#e9272e]/10 text-[#e9272e] border border-[#e9272e]/30 rounded-lg hover:bg-[#e9272e] hover:text-white transition-colors text-[11px] sm:text-xs font-bold shadow-sm cursor-pointer"
-                              >
-                                <XCircle size={14} /> Reject
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-xs text-slate-400 font-medium">Processed</span>
-                          )}
+                            <span className="text-[11px] sm:text-xs font-medium text-slate-500">
+                              {item.employee?.role || userInfo?.role || '-'} ({item.employeeId})
+                            </span>
+                          </div>
                         </td>
-                      )}
-                    </tr>
-                  ))
+                        <td className="px-4 py-4">
+                          <div className="flex flex-col">
+                            <span className="font-semibold text-[#084e8d] text-[11px] sm:text-xs mb-0.5 flex items-center gap-1.5">
+                              {item.leaveType || 'Paid Leave'}
+                              {!isShortItem && ` • ${item.daysCount || 1}d`}
+                              {isShortItem && <Clock size={12} className="text-amber-600" />}
+                            </span>
+                            <span className="text-slate-600 text-[11px] sm:text-xs">
+                              {item.startDate}
+                              {item.endDate && item.endDate !== item.startDate ? ` to ${item.endDate}` : ''}
+                            </span>
+                            <span className="text-slate-500 text-[11px] italic mt-0.5">{item.reason}</span>
+                            {item.waiveDeductionNote && (
+                              <span className="text-indigo-700 text-[10px] font-semibold mt-0.5">
+                                {item.waiveDeductionNote}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-4 whitespace-nowrap">
+                          <span
+                            className={`px-2.5 py-1 text-[10px] font-bold rounded-full uppercase ${
+                              item.status === 'Approved'
+                                ? 'bg-green-100 text-green-800'
+                                : item.status === 'Rejected'
+                                ? 'bg-red-100 text-red-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                        </td>
+                        {isAdmin && (
+                          <td className="px-4 py-4 whitespace-nowrap text-right">
+                            {item.status === 'Pending' ? (
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  disabled={actionId === item._id}
+                                  onClick={() => handleAction(item._id, 'Approved')}
+                                  className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-emerald-50 text-emerald-600 border border-emerald-200 rounded-lg hover:bg-emerald-500 hover:text-white transition-colors text-[11px] sm:text-xs font-bold shadow-sm cursor-pointer"
+                                >
+                                  <CheckCircle2 size={14} /> Accept
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={actionId === item._id}
+                                  onClick={() => handleAction(item._id, 'Rejected')}
+                                  className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 bg-[#e9272e]/10 text-[#e9272e] border border-[#e9272e]/30 rounded-lg hover:bg-[#e9272e] hover:text-white transition-colors text-[11px] sm:text-xs font-bold shadow-sm cursor-pointer"
+                                >
+                                  <XCircle size={14} /> Reject
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-slate-400 font-medium">Processed</span>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
                 ) : (
                   <tr>
                     <td
