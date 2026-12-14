@@ -73,7 +73,6 @@ export default function Payroll() {
   const [reviewNotes, setReviewNotes] = useState({});
   const [reviewAmounts, setReviewAmounts] = useState({});
 
-  // Per-day Late / Early Leave Dialogue & Two-Way Chat
   const [perDayNoteDate, setPerDayNoteDate] = useState('');
   const [chatText, setChatText] = useState('');
   const [selectedAdjIdForMsg, setSelectedAdjIdForMsg] = useState('');
@@ -224,7 +223,7 @@ export default function Payroll() {
             lg.clockInTime,
             lg.clockOutTime,
             lg.workedFormatted || `${lg.workedHours}h`,
-            lg.dayCut ? `${lg.dayCut} Day Cut` : '0 (No Auto Cut)',
+            lg.dayCut ? `${lg.dayCut} Day Cut` : '0',
             lg.status,
           ]
             .map(escapeCSV)
@@ -504,7 +503,8 @@ export default function Payroll() {
             <Calculator size={26} /> Automated Payroll Engine
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Per-Day = Base ÷ 30 • Half Day only on ~4–4.5h shift (0.5d cut) • Late/Early has no auto half-day cut.
+            Per-Day = Base ÷ 30 • Half Day only on ~4–4.5h shift (0.5d cut) • Click employee for {selectedMonth}{' '}
+            {selectedYear} sheet.
           </p>
         </div>
 
@@ -969,7 +969,7 @@ export default function Payroll() {
                               </span>
                             ) : isNormal ? (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 uppercase">
-                                {log.status} (No Auto Half-Day)
+                                {log.status}
                               </span>
                             ) : isHalf ? (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 uppercase">
