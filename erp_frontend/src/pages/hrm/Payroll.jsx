@@ -1262,89 +1262,96 @@ export default function Payroll() {
                 </h4>
 
                 {(activeRecord.dayAdjustments || []).length > 0 ? (
-                  activeRecord.dayAdjustments.map((adj) => (
-                    <div
-                      key={adj._id}
-                      className="p-3 rounded-xl border border-slate-200 bg-white text-xs space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-slate-800">
-                          {adj.date} • {adj.adjustmentType}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                              adj.status === 'Approved'
-                                ? 'bg-green-100 text-green-800'
-                                : adj.status === 'Rejected'
-                                ? 'bg-red-100 text-red-800'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {adj.status}
+                  activeRecord.dayAdjustments.map((adj) => {
+                    const canDeleteAdj =
+                      isManagement && (adj.status === 'Approved' || adj.status === 'Rejected');
+
+                    return (
+                      <div
+                        key={adj._id}
+                        className="p-3 rounded-xl border border-slate-200 bg-white text-xs space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-slate-800">
+                            {adj.date} • {adj.adjustmentType}
                           </span>
-                          <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => handleDeleteAdjustment(adj._id)}
-                            title="Delete"
-                            className="p-1 text-red-600 hover:text-white hover:bg-red-600 border border-red-200 rounded-md transition-colors cursor-pointer"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-                      </div>
-
-                      {Number(adj.amountAdjustment || 0) !== 0 && (
-                        <div
-                          className={`font-bold ${
-                            Number(adj.amountAdjustment) < 0 ? 'text-red-600' : 'text-emerald-700'
-                          }`}
-                        >
-                          Amount: {adj.amountAdjustment >= 0 ? '+' : ''}
-                          {formatINR(adj.amountAdjustment)}
-                        </div>
-                      )}
-
-                      <p className="text-slate-700 italic">"{adj.reason}"</p>
-
-                      {adj.adminNote && (
-                        <p className="text-[11px] font-semibold text-[#084e8d] bg-blue-50 px-2.5 py-1.5 rounded-lg">
-                          Reply: {adj.adminNote}
-                        </p>
-                      )}
-
-                      {isManagement && adj.status === 'Pending' && (
-                        <div className="pt-2 space-y-2 border-t border-slate-100">
-                          <input
-                            type="text"
-                            value={reviewNotes[adj._id] || ''}
-                            onChange={(e) =>
-                              setReviewNotes((prev) => ({ ...prev, [adj._id]: e.target.value }))
-                            }
-                            placeholder="Reply"
-                            className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-[11px]"
-                          />
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleReviewAdjustment(adj._id, 'Approved')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg font-bold text-[11px] hover:bg-emerald-600 hover:text-white cursor-pointer"
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                                adj.status === 'Approved'
+                                  ? 'bg-green-100 text-green-800'
+                                  : adj.status === 'Rejected'
+                                  ? 'bg-red-100 text-red-800'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
                             >
-                              <CheckCircle2 size={12} /> Approve
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleReviewAdjustment(adj._id, 'Rejected')}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg font-bold text-[11px] hover:bg-red-600 hover:text-white cursor-pointer"
-                            >
-                              <XCircle size={12} /> Reject
-                            </button>
+                              {adj.status}
+                            </span>
+                            {canDeleteAdj && (
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => handleDeleteAdjustment(adj._id)}
+                                title="Delete"
+                                className="p-1 text-red-600 hover:text-white hover:bg-red-600 border border-red-200 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            )}
                           </div>
                         </div>
-                      )}
-                    </div>
-                  ))
+
+                        {Number(adj.amountAdjustment || 0) !== 0 && (
+                          <div
+                            className={`font-bold ${
+                              Number(adj.amountAdjustment) < 0 ? 'text-red-600' : 'text-emerald-700'
+                            }`}
+                          >
+                            Amount: {adj.amountAdjustment >= 0 ? '+' : ''}
+                            {formatINR(adj.amountAdjustment)}
+                          </div>
+                        )}
+
+                        <p className="text-slate-700 italic">"{adj.reason}"</p>
+
+                        {adj.adminNote && (
+                          <p className="text-[11px] font-semibold text-[#084e8d] bg-blue-50 px-2.5 py-1.5 rounded-lg">
+                            Reply: {adj.adminNote}
+                          </p>
+                        )}
+
+                        {isManagement && adj.status === 'Pending' && (
+                          <div className="pt-2 space-y-2 border-t border-slate-100">
+                            <input
+                              type="text"
+                              value={reviewNotes[adj._id] || ''}
+                              onChange={(e) =>
+                                setReviewNotes((prev) => ({ ...prev, [adj._id]: e.target.value }))
+                              }
+                              placeholder="Reply"
+                              className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-[11px]"
+                            />
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleReviewAdjustment(adj._id, 'Approved')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg font-bold text-[11px] hover:bg-emerald-600 hover:text-white cursor-pointer"
+                              >
+                                <CheckCircle2 size={12} /> Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleReviewAdjustment(adj._id, 'Rejected')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg font-bold text-[11px] hover:bg-red-600 hover:text-white cursor-pointer"
+                              >
+                                <XCircle size={12} /> Reject
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
                 ) : (
                   <p className="text-xs text-slate-400 py-8 text-center">
                     No adjustment requests yet.
