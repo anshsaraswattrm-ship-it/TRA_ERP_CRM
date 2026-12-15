@@ -48,6 +48,27 @@ const getBucketCategory = (log) => {
   return 'normal';
 };
 
+const getCacheKey = (month, year) => `payroll_cache_${month}_${year}`;
+
+const readCachedPayrolls = (month, year) => {
+  try {
+    const raw = sessionStorage.getItem(getCacheKey(month, year));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeCachedPayrolls = (month, year, list) => {
+  try {
+    sessionStorage.setItem(getCacheKey(month, year), JSON.stringify(list));
+  } catch {
+    // Ignore storage quota errors
+  }
+};
+
 export default function Payroll() {
   const userInfo = JSON.parse(localStorage.getItem('userInfo') || '{}');
   const userRole = userInfo?.role || '';
@@ -60,11 +81,19 @@ export default function Payroll() {
   const [selectedMonth, setSelectedMonth] = useState(initialMonth);
   const [selectedYear, setSelectedYear] = useState(initialYear);
 
-  const [payrolls, setPayrolls] = useState([]);
-  const [salaryDrafts, setSalaryDrafts] = useState({});
+  const initialCached = readCachedPayrolls(initialMonth, initialYear);
+  const [payrolls, setPayrolls] = useState(initialCached || []);
+  const [salaryDrafts, setSalaryDrafts] = useState(() => {
+    const map = {};
+    (initialCached || []).forEach((item) => {
+      const uid = item.employee?._id || item.employee;
+      if (uid) map[uid] = item.baseSalary ?? 25000;
+    });
+    return map;
+  });
   const [savingSalaryUserId, setSavingSalaryUserId] = useState(null);
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!initialCached);
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState(null);
 
@@ -108,23 +137,40 @@ export default function Payroll() {
     }
   };
 
-  const syncOpenModals = (list, targetId, attId) => {
-    if (targetId) {
-      const found = list.find((item) => item._id === targetId);
+  const applyPayrollList = (list, preserveId, preserveAttId) => {
+    setPayrolls(list);
+    writeCachedPayrolls(selectedMonth, selectedYear, list);
+
+    const nextDrafts = {};
+    list.forEach((item) => {
+      const uid = item.employee?._id || item.employee;
+      if (uid) nextDrafts[uid] = item.baseSalary ?? 25000;
+    });
+    setSalaryDrafts(nextDrafts);
+
+    if (preserveId) {
+      const found = list.find((item) => item._id === preserveId);
       if (found) {
         setActiveRecord(found);
         setIncentivesInput(found.incentives ?? '');
         setIncentiveNoteInput(found.incentiveNote || '');
       }
     }
-    if (attId) {
-      const foundAtt = list.find((item) => item._id === attId);
+    if (preserveAttId) {
+      const foundAtt = list.find((item) => item._id === preserveAttId);
       if (foundAtt) setAttendanceModalRecord(foundAtt);
     }
   };
 
   const fetchPayrolls = async (preserveId = null, preserveAttId = null) => {
-    setLoading(true);
+    const cached = readCachedPayrolls(selectedMonth, selectedYear);
+    if (cached && cached.length > 0) {
+      applyPayrollList(cached, preserveId, preserveAttId);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
     try {
       const res = await fetch(
         `${API_BASE}/api/payroll?month=${encodeURIComponent(selectedMonth)}&year=${selectedYear}`,
@@ -135,23 +181,16 @@ export default function Payroll() {
         const list = (Array.isArray(data) ? data : []).filter(
           (item) => item.employee?.isActive !== false
         );
-        setPayrolls(list);
-
-        const nextDrafts = {};
-        list.forEach((item) => {
-          const uid = item.employee?._id || item.employee;
-          if (uid) nextDrafts[uid] = item.baseSalary ?? 25000;
-        });
-        setSalaryDrafts(nextDrafts);
-
-        syncOpenModals(list, preserveId, preserveAttId);
+        applyPayrollList(list, preserveId, preserveAttId);
       } else {
         const err = await res.json();
         showBanner('error', err.message || 'Failed to load payroll records.');
       }
     } catch (error) {
       console.error('Payroll fetch error:', error);
-      showBanner('error', 'Network error while syncing payroll.');
+      if (!cached) {
+        showBanner('error', 'Network error while syncing payroll.');
+      }
     } finally {
       setLoading(false);
     }
@@ -636,7 +675,7 @@ export default function Payroll() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
-              {loading ? (
+              {loading && payrolls.length === 0 ? (
                 <tr>
                   <td colSpan="7" className="px-6 py-10 text-center text-slate-500">
                     <Loader2 className="animate-spin inline mr-2" size={18} /> Calculating {selectedMonth}{' '}

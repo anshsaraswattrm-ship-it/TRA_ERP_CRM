@@ -90,16 +90,21 @@ const recalculatePayrollTotals = (payroll) => {
   );
 };
 
-const buildOrSyncPayrollForUser = async (targetUser, month, year, existingDoc = null) => {
+// Pure computation + optional preloaded logs/leaves so batch calls do zero extra queries
+const computePayrollPayload = (
+  targetUser,
+  month,
+  year,
+  existingDoc,
+  userLogs,
+  userLeaves
+) => {
   const monthIdx = MONTHS.indexOf(month);
-  const allLogs = await Attendance.find({ employee: targetUser._id });
-
-  const leaves = await Leave.find({ employee: targetUser._id, status: 'Approved' });
   let approvedPaidLeaveQuotaUsed = 0;
   const approvedShortLeaveDates = new Map();
   const approvedPaidLeaveDates = new Set();
 
-  leaves.forEach((lv) => {
+  (userLeaves || []).forEach((lv) => {
     const d = new Date(lv.startDate);
     if (!isNaN(d.getTime()) && d.getFullYear() === Number(year) && d.getMonth() === monthIdx) {
       const lType = (lv.leaveType || '').toLowerCase();
@@ -118,7 +123,7 @@ const buildOrSyncPayrollForUser = async (targetUser, month, year, existingDoc = 
     }
   });
 
-  const monthLogs = allLogs
+  const monthLogs = (userLogs || [])
     .filter((log) => {
       if (!log.date) return false;
       const parts = log.date.split(' '); // DD MMM YYYY
@@ -133,11 +138,11 @@ const buildOrSyncPayrollForUser = async (targetUser, month, year, existingDoc = 
       return dayA - dayB;
     });
 
-  let presentDays = 0;        // >= 8.5h
-  let normalShiftDays = 0;    // Normal days
-  let halfDaysCount = 0;      // Half days (Orange)
-  let absentCount = 0;        // Absent days (Red)
-  let paidLeaveDaysCount = 0; // Paid leave days (Indigo)
+  let presentDays = 0;
+  let normalShiftDays = 0;
+  let halfDaysCount = 0;
+  let absentCount = 0;
+  let paidLeaveDaysCount = 0;
   let underEightHourDays = 0;
   let rawDeductionDays = 0;
 
@@ -214,7 +219,7 @@ const buildOrSyncPayrollForUser = async (targetUser, month, year, existingDoc = 
     };
   });
 
-  const payroll =
+  const payrollDoc =
     existingDoc ||
     new Payroll({
       employee: targetUser._id,
@@ -224,40 +229,67 @@ const buildOrSyncPayrollForUser = async (targetUser, month, year, existingDoc = 
       baseSalary: Number(targetUser.baseSalary || 25000),
     });
 
-  payroll.employeeId = targetUser.employeeId;
+  payrollDoc.employeeId = targetUser.employeeId;
   if (!existingDoc) {
-    payroll.baseSalary = Number(targetUser.baseSalary || 25000);
+    payrollDoc.baseSalary = Number(targetUser.baseSalary || 25000);
   }
-  payroll.presentDays = presentDays;
-  payroll.underEightHourDays = underEightHourDays;
-  payroll.approvedPaidLeaves = Math.min(
+  payrollDoc.presentDays = presentDays;
+  payrollDoc.underEightHourDays = underEightHourDays;
+  payrollDoc.approvedPaidLeaves = Math.min(
     Math.max(approvedPaidLeaveQuotaUsed, paidLeaveDaysCount),
     1
   );
 
   let waivedByAdjDays = 0;
-  (payroll.dayAdjustments || []).forEach((adj) => {
+  (payrollDoc.dayAdjustments || []).forEach((adj) => {
     if (adj.status === 'Approved' && deductionDateUnits.has(adj.date)) {
       waivedByAdjDays += deductionDateUnits.get(adj.date);
     }
   });
 
-  payroll.rawDeductionDays = rawDeductionDays;
-  payroll.waivedByAdjDays = waivedByAdjDays;
+  payrollDoc.rawDeductionDays = rawDeductionDays;
+  payrollDoc.waivedByAdjDays = waivedByAdjDays;
 
-  recalculatePayrollTotals(payroll);
-  await payroll.save();
+  recalculatePayrollTotals(payrollDoc);
 
-  const populated = await payroll.populate('employee', 'name employeeId role email isActive');
-  const obj = populated.toObject();
-  obj.normalShiftDays = normalShiftDays;
-  obj.halfDaysCount = halfDaysCount;
-  obj.absentCount = absentCount;
-  obj.perDayRate = Math.round(Number(payroll.baseSalary || 0) / SALARY_DIVISOR_DAYS);
-  obj.dailyLogs = dailyLogs;
-  return obj;
+  const plain = payrollDoc.toObject ? payrollDoc.toObject() : { ...payrollDoc };
+  plain.employee = {
+    _id: targetUser._id,
+    name: targetUser.name,
+    employeeId: targetUser.employeeId,
+    role: targetUser.role,
+    email: targetUser.email,
+    isActive: targetUser.isActive !== false,
+  };
+  plain.normalShiftDays = normalShiftDays;
+  plain.halfDaysCount = halfDaysCount;
+  plain.absentCount = absentCount;
+  plain.perDayRate = Math.round(Number(payrollDoc.baseSalary || 0) / SALARY_DIVISOR_DAYS);
+  plain.dailyLogs = dailyLogs;
+
+  return { payrollDoc, payload: plain };
 };
 
+const buildOrSyncPayrollForUser = async (targetUser, month, year, existingDoc = null) => {
+  const [userLogs, userLeaves] = await Promise.all([
+    Attendance.find({ employee: targetUser._id }).lean(),
+    Leave.find({ employee: targetUser._id, status: 'Approved' }).lean(),
+  ]);
+
+  const { payrollDoc, payload } = computePayrollPayload(
+    targetUser,
+    month,
+    year,
+    existingDoc,
+    userLogs,
+    userLeaves
+  );
+
+  await payrollDoc.save();
+  return payload;
+};
+
+// GET /api/payroll?month=Dec&year=2026
 const getPayrolls = async (req, res) => {
   try {
     const now = new Date();
@@ -271,18 +303,85 @@ const getPayrolls = async (req, res) => {
     const canViewAll = isManagementRole(req.user.role);
 
     if (canViewAll) {
-      const activeUsers = await User.find({ isActive: true, role: { $ne: 'Super Admin' } }).select(
-        'name employeeId role email baseSalary isActive'
-      );
+      const activeUsers = await User.find({ isActive: true, role: { $ne: 'Super Admin' } })
+        .select('name employeeId role email baseSalary isActive')
+        .lean();
+
       const activeIds = activeUsers.map((u) => u._id);
 
-      await Payroll.deleteMany({ month, year, employee: { $nin: activeIds } });
+      // Batch fetch all logs, leaves, and existing payrolls in parallel
+      const [, allLogs, allLeaves, existingPayrolls] = await Promise.all([
+        Payroll.deleteMany({ month, year, employee: { $nin: activeIds } }),
+        Attendance.find({ employee: { $in: activeIds } }).lean(),
+        Leave.find({ employee: { $in: activeIds }, status: 'Approved' }).lean(),
+        Payroll.find({ employee: { $in: activeIds }, month, year }),
+      ]);
 
-      const results = [];
-      for (const u of activeUsers) {
-        const existing = await Payroll.findOne({ employee: u._id, month, year });
-        const synced = await buildOrSyncPayrollForUser(u, month, year, existing);
-        results.push(synced);
+      const logsByUser = new Map();
+      allLogs.forEach((lg) => {
+        const key = String(lg.employee);
+        if (!logsByUser.has(key)) logsByUser.set(key, []);
+        logsByUser.get(key).push(lg);
+      });
+
+      const leavesByUser = new Map();
+      allLeaves.forEach((lv) => {
+        const key = String(lv.employee);
+        if (!leavesByUser.has(key)) leavesByUser.set(key, []);
+        leavesByUser.get(key).push(lv);
+      });
+
+      const payrollByUser = new Map();
+      existingPayrolls.forEach((p) => {
+        payrollByUser.set(String(p.employee), p);
+      });
+
+      const docsToSave = [];
+      const results = activeUsers.map((u) => {
+        const key = String(u._id);
+        const { payrollDoc, payload } = computePayrollPayload(
+          u,
+          month,
+          year,
+          payrollByUser.get(key) || null,
+          logsByUser.get(key) || [],
+          leavesByUser.get(key) || []
+        );
+        docsToSave.push(payrollDoc);
+        return payload;
+      });
+
+      if (docsToSave.length > 0) {
+        const ops = docsToSave.map((doc) => ({
+          updateOne: {
+            filter: { _id: doc._id },
+            update: {
+              $set: {
+                employee: doc.employee,
+                employeeId: doc.employeeId,
+                month: doc.month,
+                year: doc.year,
+                baseSalary: doc.baseSalary,
+                incentives: doc.incentives,
+                incentiveNote: doc.incentiveNote,
+                totalWorkingDays: doc.totalWorkingDays,
+                presentDays: doc.presentDays,
+                normalShiftDays: doc.normalShiftDays,
+                underEightHourDays: doc.underEightHourDays,
+                approvedPaidLeaves: doc.approvedPaidLeaves,
+                lwpDays: doc.lwpDays,
+                lwpDeduction: doc.lwpDeduction,
+                netAdjustments: doc.netAdjustments,
+                netPayable: doc.netPayable,
+                status: doc.status,
+                dayAdjustments: doc.dayAdjustments,
+                threadMessages: doc.threadMessages,
+              },
+            },
+            upsert: true,
+          },
+        }));
+        await Payroll.bulkWrite(ops, { ordered: false });
       }
 
       return res.json(results);
@@ -488,7 +587,6 @@ const reviewDayAdjustment = async (req, res) => {
   }
 };
 
-// DELETE /api/payroll/:id/day-adjustment/:adjId
 const deleteDayAdjustment = async (req, res) => {
   try {
     const payroll = await Payroll.findById(req.params.id).populate('employee', 'name employeeId role email baseSalary');
