@@ -53,6 +53,7 @@ function App() {
           <Route path="/admin/reception-desk" element={<ReceptionDesk />} /> {/* <-- Reception Desk Route Added */}
 
           {/* Default Route handling inside Dashboard */}
+          
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Route>
       </Routes>
