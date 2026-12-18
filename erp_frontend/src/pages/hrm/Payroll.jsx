@@ -577,23 +577,24 @@ export default function Payroll() {
   const availableMonths = getAvailableMonthsForYear(selectedYear);
 
   return (
-    <div className="w-full px-4 sm:px-6 lg:px-8 pb-12 pt-4 relative overflow-x-hidden">
+    <div className="w-full max-w-full px-3 sm:px-6 lg:px-8 pb-10 sm:pb-12 pt-3 sm:pt-4 relative overflow-x-hidden">
       {/* Header + Top-Right Controls */}
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-6 gap-4">
-        <div>
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-[#084e8d] tracking-tight flex items-center gap-2">
-            <Calculator size={26} /> Automated Payroll Engine
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-5 sm:mb-6 gap-4">
+        <div className="min-w-0">
+          <h2 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-[#084e8d] tracking-tight flex items-center gap-2">
+            <Calculator size={24} className="shrink-0 sm:w-[26px] sm:h-[26px]" />
+            <span>Automated Payroll Engine</span>
           </h2>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+          <p className="text-xs sm:text-sm text-slate-500 mt-1 leading-relaxed">
             Per-Day = Base ÷ 30 • 8.5h+ / Normal / Half Day (Orange) / Absent (Red) / Paid Leave (Indigo).
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs w-full lg:w-auto justify-end">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs w-full lg:w-auto justify-between sm:justify-end">
           <select
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
-            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-[#084e8d]/30"
+            className="flex-1 sm:flex-none px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-[#084e8d]/30"
           >
             {availableMonths.map((m) => (
               <option key={m} value={m}>
@@ -605,7 +606,7 @@ export default function Payroll() {
           <select
             value={selectedYear}
             onChange={(e) => handleYearChange(e.target.value)}
-            className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-[#084e8d]/30"
+            className="flex-1 sm:flex-none px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-[#084e8d]/30"
           >
             {[2026, 2027].map((yr) => (
               <option key={yr} value={yr}>
@@ -618,9 +619,9 @@ export default function Payroll() {
             <button
               type="button"
               onClick={() => setSalarySetupOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white rounded-xl text-xs sm:text-sm font-bold shadow-xs transition-colors cursor-pointer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3.5 py-2 bg-[#084e8d] hover:bg-[#063a6b] text-white rounded-xl text-xs sm:text-sm font-bold shadow-xs transition-colors cursor-pointer"
             >
-              <Wallet size={15} /> Base Salary Setup
+              <Wallet size={15} className="shrink-0" /> Base Salary Setup
             </button>
           )}
         </div>
@@ -628,17 +629,17 @@ export default function Payroll() {
 
       {banner && (
         <div
-          className={`mb-6 px-4 py-3 rounded-xl border text-xs sm:text-sm font-semibold flex items-center justify-between ${
+          className={`mb-5 sm:mb-6 px-3.5 sm:px-4 py-3 rounded-xl border text-xs sm:text-sm font-semibold flex items-start sm:items-center justify-between gap-3 ${
             banner.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : 'bg-red-50 border-red-200 text-red-800'
           }`}
         >
-          <span>{banner.text}</span>
+          <span className="break-words min-w-0">{banner.text}</span>
           <button
             type="button"
             onClick={() => setBanner(null)}
-            className="text-xs font-bold opacity-70 hover:opacity-100 ml-4 cursor-pointer"
+            className="text-xs font-bold opacity-70 hover:opacity-100 shrink-0 cursor-pointer"
           >
             Dismiss
           </button>
@@ -646,30 +647,30 @@ export default function Payroll() {
       )}
 
       {/* Automated Monthly Payroll Ledger */}
-      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-visible">
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-slate-200 text-sm">
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-visible w-full max-w-full">
+        <div className="overflow-x-auto rounded-2xl">
+          <table className="min-w-[820px] w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-[#084e8d] text-white">
               <tr>
-                <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
+                <th className="px-3.5 sm:px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                   Employee (Click for Sheet)
                 </th>
-                <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
+                <th className="px-3.5 sm:px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                   8.5h+ / Normal / Half &amp; Absent
                 </th>
-                <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
+                <th className="px-3.5 sm:px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                   Base Salary (÷30)
                 </th>
-                <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
+                <th className="px-3.5 sm:px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                   Incentives
                 </th>
-                <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
+                <th className="px-3.5 sm:px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                   LWP Cut / Adj
                 </th>
-                <th className="px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
+                <th className="px-3.5 sm:px-4 py-3.5 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                   Net Payout
                 </th>
-                <th className="px-4 py-3.5 text-right text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
+                <th className="px-3.5 sm:px-4 py-3.5 text-right text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                   Action
                 </th>
               </tr>
@@ -691,7 +692,7 @@ export default function Payroll() {
                       onClick={() => setAttendanceModalRecord(row)}
                       className="hover:bg-blue-50/40 transition-colors cursor-pointer"
                     >
-                      <td className="px-4 py-4 whitespace-nowrap">
+                      <td className="px-3.5 sm:px-4 py-3.5 sm:py-4 whitespace-nowrap">
                         <div className="flex flex-col">
                           <span className="font-bold text-[#084e8d] underline decoration-[#084e8d]/30 underline-offset-2 text-xs sm:text-sm">
                             {row.employee?.name || userInfo?.name}
@@ -701,7 +702,7 @@ export default function Payroll() {
                           </span>
                         </div>
                       </td>
-                      <td className="px-4 py-4 whitespace-nowrap text-xs">
+                      <td className="px-3.5 sm:px-4 py-3.5 sm:py-4 whitespace-nowrap text-xs">
                         <div className="flex flex-col gap-0.5">
                           <span className="font-bold text-emerald-700">
                             8.5h+: {row.presentDays} • Normal: {row.normalShiftDays ?? 0}
@@ -715,16 +716,16 @@ export default function Payroll() {
                           </span>
                         </div>
                       </td>
-                      <td className="px-4 py-4 whitespace-nowrap">
+                      <td className="px-3.5 sm:px-4 py-3.5 sm:py-4 whitespace-nowrap">
                         <div className="flex flex-col">
                           <span className="font-semibold text-slate-800">{formatINR(row.baseSalary)}</span>
                           <span className="text-[11px] text-slate-500">{formatINR(perDay)} / day</span>
                         </div>
                       </td>
-                      <td className="px-4 py-4 whitespace-nowrap font-bold text-emerald-600">
+                      <td className="px-3.5 sm:px-4 py-3.5 sm:py-4 whitespace-nowrap font-bold text-emerald-600">
                         + {formatINR(row.incentives)}
                       </td>
-                      <td className="px-4 py-4 whitespace-nowrap text-xs">
+                      <td className="px-3.5 sm:px-4 py-3.5 sm:py-4 whitespace-nowrap text-xs">
                         <div className="flex flex-col gap-0.5">
                           <span className="font-bold text-[#e9272e]">
                             LWP: - {formatINR(row.lwpDeduction)} ({row.lwpDays}d)
@@ -735,7 +736,7 @@ export default function Payroll() {
                           </span>
                         </div>
                       </td>
-                      <td className="px-4 py-4 whitespace-nowrap">
+                      <td className="px-3.5 sm:px-4 py-3.5 sm:py-4 whitespace-nowrap">
                         <div className="flex flex-col">
                           <span className="font-extrabold text-[#084e8d] text-sm sm:text-base">
                             {formatINR(row.netPayable)}
@@ -752,7 +753,7 @@ export default function Payroll() {
                         </div>
                       </td>
                       <td
-                        className="px-4 py-4 whitespace-nowrap text-right relative"
+                        className="px-3.5 sm:px-4 py-3.5 sm:py-4 whitespace-nowrap text-right relative"
                         onClick={(e) => e.stopPropagation()}
                       >
                         {isManagement ? (
@@ -770,13 +771,13 @@ export default function Payroll() {
                             </button>
 
                             {openActionMenuId === row._id && (
-                              <div className="absolute right-0 mt-2 w-56 rounded-xl bg-white shadow-xl border border-slate-200 z-40 py-1.5">
+                              <div className="absolute right-0 mt-2 w-52 sm:w-56 rounded-xl bg-white shadow-xl border border-slate-200 z-40 py-1.5">
                                 <button
                                   type="button"
                                   onClick={() => handleDirectApproveSalary(row)}
                                   className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer"
                                 >
-                                  <CheckCircle2 size={15} />
+                                  <CheckCircle2 size={15} className="shrink-0" />
                                   <div>
                                     <div>Approve Salary</div>
                                     <div className="text-[10px] font-normal text-slate-500">
@@ -789,7 +790,7 @@ export default function Payroll() {
                                   onClick={() => openPayrollDrawer(row)}
                                   className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-[#084e8d] hover:bg-blue-50 flex items-center gap-2 border-t border-slate-100 cursor-pointer"
                                 >
-                                  <SlidersHorizontal size={15} />
+                                  <SlidersHorizontal size={15} className="shrink-0" />
                                   <div>
                                     <div>Adjust & Approve</div>
                                     <div className="text-[10px] font-normal text-slate-500">
@@ -828,44 +829,44 @@ export default function Payroll() {
 
       {/* TOP-RIGHT MODAL: Base Salary Setup */}
       {isManagement && salarySetupOpen && (
-        <div className="fixed inset-0 z-[75] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[88vh] overflow-y-auto p-4 sm:p-6 relative">
+        <div className="fixed inset-0 z-[75] bg-black/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-5">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[90vh] overflow-y-auto p-3.5 sm:p-6 relative">
             <button
               type="button"
               onClick={() => setSalarySetupOpen(false)}
-              className="absolute top-4 right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+              className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
             >
               <X size={18} />
             </button>
 
-            <div className="flex items-center gap-2.5 pb-4 mb-4 border-b border-slate-100 pr-10">
-              <div className="bg-[#084e8d]/10 p-2 rounded-lg text-[#084e8d]">
+            <div className="flex items-start sm:items-center gap-2.5 pb-4 mb-4 border-b border-slate-100 pr-10">
+              <div className="bg-[#084e8d]/10 p-2 rounded-lg text-[#084e8d] shrink-0">
                 <Wallet size={20} />
               </div>
-              <div>
-                <h3 className="text-lg font-extrabold text-slate-800">
+              <div className="min-w-0">
+                <h3 className="text-base sm:text-lg font-extrabold text-slate-800 break-words">
                   Base Salary Setup ({selectedMonth} {selectedYear})
                 </h3>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 mt-0.5">
                   Per-day deduction is calculated as Base Salary ÷ 30. Only active employees are listed.
                 </p>
               </div>
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <table className="min-w-[540px] w-full divide-y divide-slate-200 text-sm">
                 <thead className="bg-slate-50 text-slate-600">
                   <tr>
-                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider">
+                    <th className="px-3.5 sm:px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                       Employee
                     </th>
-                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider">
+                    <th className="px-3.5 sm:px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                       Base Salary (₹ / Month)
                     </th>
-                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider">
+                    <th className="px-3.5 sm:px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                       Per Day (÷30) &amp; Net
                     </th>
-                    <th className="px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider">
+                    <th className="px-3.5 sm:px-4 py-3 text-right text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                       Save
                     </th>
                   </tr>
@@ -876,7 +877,7 @@ export default function Payroll() {
                     const draftVal = Number(salaryDrafts[uid] ?? item.baseSalary ?? 25000);
                     return (
                       <tr key={`modal-sal-${item._id}`} className="hover:bg-slate-50/60">
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td className="px-3.5 sm:px-4 py-3 whitespace-nowrap">
                           <div className="font-bold text-slate-800 text-xs sm:text-sm">
                             {item.employee?.name || 'Employee'}
                           </div>
@@ -884,7 +885,7 @@ export default function Payroll() {
                             {item.employee?.role} • {item.employeeId}
                           </div>
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td className="px-3.5 sm:px-4 py-3 whitespace-nowrap">
                           <input
                             type="number"
                             min="0"
@@ -892,10 +893,10 @@ export default function Payroll() {
                             onChange={(e) =>
                               setSalaryDrafts((prev) => ({ ...prev, [uid]: e.target.value }))
                             }
-                            className="w-36 px-3 py-1.5 border border-slate-300 rounded-lg text-xs sm:text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-[#084e8d]/30"
+                            className="w-28 sm:w-36 px-3 py-1.5 border border-slate-300 rounded-lg text-xs sm:text-sm font-bold text-slate-800 outline-none focus:ring-2 focus:ring-[#084e8d]/30"
                           />
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-xs">
+                        <td className="px-3.5 sm:px-4 py-3 whitespace-nowrap text-xs">
                           <div className="font-bold text-slate-700">
                             {formatINR(Math.round(draftVal / 30))} / day
                           </div>
@@ -903,7 +904,7 @@ export default function Payroll() {
                             Net: {formatINR(item.netPayable)}
                           </div>
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap text-right">
+                        <td className="px-3.5 sm:px-4 py-3 whitespace-nowrap text-right">
                           <button
                             type="button"
                             disabled={savingSalaryUserId === uid}
@@ -925,27 +926,29 @@ export default function Payroll() {
 
       {/* EMPLOYEE ATTENDANCE SHEET & SALARY BREAKDOWN WINDOW */}
       {attendanceModalRecord && (
-        <div className="fixed inset-0 z-[72] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 relative my-auto">
+        <div className="fixed inset-0 z-[72] bg-black/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] overflow-y-auto p-3.5 sm:p-6 relative my-auto">
             <button
               type="button"
               onClick={() => setAttendanceModalRecord(null)}
-              className="absolute top-4 right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+              className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
             >
               <X size={18} />
             </button>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 pr-10">
-              <div>
-                <h3 className="text-lg sm:text-xl font-extrabold text-[#084e8d] flex items-center gap-2">
-                  <CalendarDays size={20} />
-                  {attendanceModalRecord.employee?.name || userInfo?.name} — {attendanceModalRecord.month}{' '}
-                  {attendanceModalRecord.year} Attendance Sheet
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-slate-100 pr-10">
+              <div className="min-w-0">
+                <h3 className="text-base sm:text-xl font-extrabold text-[#084e8d] flex items-start sm:items-center gap-2 break-words">
+                  <CalendarDays size={20} className="shrink-0 mt-0.5 sm:mt-0" />
+                  <span>
+                    {attendanceModalRecord.employee?.name || userInfo?.name} — {attendanceModalRecord.month}{' '}
+                    {attendanceModalRecord.year} Attendance Sheet
+                  </span>
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed break-words">
                   ID: {attendanceModalRecord.employeeId} • Rate:{' '}
                   {formatINR(Math.round(Number(attendanceModalRecord.baseSalary || 0) / 30))}/day (Base ÷ 30)
-                  • Net:{' '}
+                  {' '}• Net:{' '}
                   <strong className="text-[#084e8d]">
                     {formatINR(attendanceModalRecord.netPayable)}
                   </strong>
@@ -953,20 +956,20 @@ export default function Payroll() {
               </div>
 
               {isManagement && (
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => downloadEmployeePayrollCSV(attendanceModalRecord)}
                     className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold cursor-pointer"
                   >
-                    <Download size={14} /> Download .CSV
+                    <Download size={14} className="shrink-0" /> Download .CSV
                   </button>
                   <button
                     type="button"
                     onClick={() => handleDirectApproveSalary(attendanceModalRecord)}
                     className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold cursor-pointer"
                   >
-                    <CheckCircle2 size={14} /> Approve & Download CSV
+                    <CheckCircle2 size={14} className="shrink-0" /> Approve & Download CSV
                   </button>
                 </div>
               )}
@@ -997,7 +1000,7 @@ export default function Payroll() {
                   {attendanceModalRecord.absentCount ?? attendanceModalRecord.underEightHourDays ?? 0}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
+              <div className="col-span-2 sm:col-span-1 p-3 rounded-xl bg-indigo-50 border border-indigo-200">
                 <div className="text-[10px] font-bold text-indigo-700 uppercase">Paid Leave</div>
                 <div className="text-lg font-extrabold text-indigo-800 mt-0.5">
                   {attendanceModalRecord.approvedPaidLeaves} / 1
@@ -1006,14 +1009,14 @@ export default function Payroll() {
             </div>
 
             <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
+              <table className="min-w-[520px] w-full divide-y divide-slate-200 text-xs sm:text-sm">
                 <thead className="bg-slate-100 text-slate-700">
                   <tr>
-                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase">Date</th>
-                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase">Clock In</th>
-                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase">Clock Out</th>
-                    <th className="px-4 py-3 text-left text-[11px] font-bold uppercase">Worked Time</th>
-                    <th className="px-4 py-3 text-right text-[11px] font-bold uppercase">Status</th>
+                    <th className="px-3.5 sm:px-4 py-3 text-left text-[11px] font-bold uppercase whitespace-nowrap">Date</th>
+                    <th className="px-3.5 sm:px-4 py-3 text-left text-[11px] font-bold uppercase whitespace-nowrap">Clock In</th>
+                    <th className="px-3.5 sm:px-4 py-3 text-left text-[11px] font-bold uppercase whitespace-nowrap">Clock Out</th>
+                    <th className="px-3.5 sm:px-4 py-3 text-left text-[11px] font-bold uppercase whitespace-nowrap">Worked Time</th>
+                    <th className="px-3.5 sm:px-4 py-3 text-right text-[11px] font-bold uppercase whitespace-nowrap">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
@@ -1037,19 +1040,19 @@ export default function Payroll() {
                               : 'bg-white'
                           }
                         >
-                          <td className="px-4 py-2.5 font-bold text-slate-800 whitespace-nowrap">
+                          <td className="px-3.5 sm:px-4 py-2.5 font-bold text-slate-800 whitespace-nowrap">
                             {log.date}
                           </td>
-                          <td className="px-4 py-2.5 text-slate-700 whitespace-nowrap">
+                          <td className="px-3.5 sm:px-4 py-2.5 text-slate-700 whitespace-nowrap">
                             {log.clockInTime}
                           </td>
-                          <td className="px-4 py-2.5 text-slate-700 whitespace-nowrap">
+                          <td className="px-3.5 sm:px-4 py-2.5 text-slate-700 whitespace-nowrap">
                             {log.clockOutTime}
                           </td>
-                          <td className="px-4 py-2.5 font-bold text-slate-800 whitespace-nowrap">
+                          <td className="px-3.5 sm:px-4 py-2.5 font-bold text-slate-800 whitespace-nowrap">
                             {log.workedFormatted}
                           </td>
-                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                          <td className="px-3.5 sm:px-4 py-2.5 text-right whitespace-nowrap">
                             {bucket === 'eight_plus' ? (
                               <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 uppercase">
                                 8.5h+
@@ -1096,39 +1099,39 @@ export default function Payroll() {
 
       {/* DRAWER / MODAL FOR FOUNDER & EMPLOYEE */}
       {activeRecord && (
-        <div className="fixed inset-0 z-[74] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 relative my-auto">
+        <div className="fixed inset-0 z-[74] bg-black/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-5 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] overflow-y-auto p-3.5 sm:p-6 relative my-auto">
             <button
               type="button"
               onClick={() => setActiveRecord(null)}
-              className="absolute top-4 right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+              className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
             >
               <X size={18} />
             </button>
 
             <div className="pb-4 border-b border-slate-100 pr-10">
-              <h3 className="text-lg sm:text-xl font-extrabold text-[#084e8d]">
+              <h3 className="text-base sm:text-xl font-extrabold text-[#084e8d] break-words">
                 {activeRecord.employee?.name || userInfo?.name} — {activeRecord.month} {activeRecord.year}
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500 mt-1 leading-relaxed break-words">
                 Employee ID: {activeRecord.employeeId} • Base: {formatINR(activeRecord.baseSalary)} (
                 {formatINR(Math.round(Number(activeRecord.baseSalary || 0) / 30))}/day) • Net Payable:{' '}
                 <strong className="text-[#084e8d]">{formatINR(activeRecord.netPayable)}</strong>
               </p>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-5">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6 mt-5">
               {/* Left Column: Incentive + Adjustment (Founder) OR Request Adjustment (Employee) */}
-              <div className="space-y-5">
+              <div className="space-y-4 sm:space-y-5 min-w-0">
                 {isManagement ? (
                   <>
                     {/* Incentive Box */}
                     <form
                       onSubmit={handleSaveIncentive}
-                      className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
+                      className="p-3.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
                     >
                       <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] flex items-center gap-1.5">
-                        <IndianRupee size={14} /> Incentive
+                        <IndianRupee size={14} className="shrink-0" /> Incentive
                       </h4>
                       <div>
                         <label className="block text-[11px] font-bold text-slate-600 mb-1">
@@ -1139,7 +1142,7 @@ export default function Payroll() {
                           value={incentivesInput}
                           onChange={(e) => setIncentivesInput(e.target.value)}
                           placeholder="0"
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-emerald-700"
+                          className="w-full min-w-0 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-emerald-700"
                         />
                       </div>
                       <div>
@@ -1151,7 +1154,7 @@ export default function Payroll() {
                           value={incentiveNoteInput}
                           onChange={(e) => setIncentiveNoteInput(e.target.value)}
                           placeholder="Reason for incentive"
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                          className="w-full min-w-0 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
                         />
                       </div>
                       <button
@@ -1166,7 +1169,7 @@ export default function Payroll() {
                     {/* Adjustment Box (Adjust / Deduct) */}
                     <form
                       onSubmit={handleFounderSaveAdjustment}
-                      className="p-4 rounded-xl bg-blue-50/40 border border-blue-100 space-y-3"
+                      className="p-3.5 sm:p-4 rounded-xl bg-blue-50/40 border border-blue-100 space-y-3"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d]">
@@ -1186,20 +1189,20 @@ export default function Payroll() {
                         <label className="block text-[11px] font-bold text-slate-600 mb-1">
                           Date
                         </label>
-                        <div className="flex gap-2">
+                        <div className="flex flex-col sm:flex-row gap-2">
                           <input
                             type="text"
                             required
                             value={founderAdjDate}
                             onChange={(e) => setFounderAdjDate(e.target.value)}
                             placeholder="e.g., 14 Dec 2026"
-                            className="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                            className="w-full sm:flex-1 min-w-0 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
                           />
                           <input
                             type="date"
                             aria-label="Pick date"
                             onChange={(e) => setFounderAdjDate(formatDatePickerToLabel(e.target.value))}
-                            className="px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-700 cursor-pointer"
+                            className="w-full sm:w-auto min-w-0 max-w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-700 cursor-pointer"
                           />
                         </div>
                       </div>
@@ -1213,7 +1216,7 @@ export default function Payroll() {
                           value={founderAdjAmount}
                           onChange={(e) => setFounderAdjAmount(e.target.value)}
                           placeholder="0"
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800"
+                          className="w-full min-w-0 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-bold text-slate-800"
                         />
                       </div>
 
@@ -1227,7 +1230,7 @@ export default function Payroll() {
                           value={founderAdjReason}
                           onChange={(e) => setFounderAdjReason(e.target.value)}
                           placeholder="Reason..."
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                          className="w-full min-w-0 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
                         />
                       </div>
 
@@ -1244,29 +1247,29 @@ export default function Payroll() {
                   /* Employee Adjustment Request */
                   <form
                     onSubmit={handleAddDayAdjustment}
-                    className="p-4 rounded-xl bg-blue-50/40 border border-blue-100 space-y-3"
+                    className="p-3.5 sm:p-4 rounded-xl bg-blue-50/40 border border-blue-100 space-y-3"
                   >
                     <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] flex items-center gap-1.5">
-                      <Clock size={14} /> Adjustment Request
+                      <Clock size={14} className="shrink-0" /> Adjustment Request
                     </h4>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">
                         Date
                       </label>
-                      <div className="flex gap-2">
+                      <div className="flex flex-col sm:flex-row gap-2">
                         <input
                           type="text"
                           required
                           value={adjDate}
                           onChange={(e) => setAdjDate(e.target.value)}
                           placeholder="e.g., 14 Dec 2026"
-                          className="flex-1 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
+                          className="w-full sm:flex-1 min-w-0 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs"
                         />
                         <input
                           type="date"
                           aria-label="Pick date from calendar"
                           onChange={(e) => setAdjDate(formatDatePickerToLabel(e.target.value))}
-                          className="px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-700 cursor-pointer"
+                          className="w-full sm:w-auto min-w-0 max-w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-700 cursor-pointer"
                         />
                       </div>
                     </div>
@@ -1280,7 +1283,7 @@ export default function Payroll() {
                         value={adjReason}
                         onChange={(e) => setAdjReason(e.target.value)}
                         placeholder="Why to adjust..."
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs resize-none"
+                        className="w-full min-w-0 px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs resize-none"
                       ></textarea>
                     </div>
                     <button
@@ -1295,7 +1298,7 @@ export default function Payroll() {
               </div>
 
               {/* Right Column: Adjustment Requests, Founder Reply, Approve/Reject & Delete */}
-              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4 h-fit max-h-[520px] overflow-y-auto">
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 sm:p-4 h-fit lg:max-h-[520px] lg:overflow-y-auto min-w-0">
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#084e8d] pb-2 border-b border-slate-200">
                   Adjustment Requests ({activeRecord.dayAdjustments?.length || 0})
                 </h4>
@@ -1310,11 +1313,11 @@ export default function Payroll() {
                         key={adj._id}
                         className="p-3 rounded-xl border border-slate-200 bg-white text-xs space-y-2"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-slate-800">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-slate-800 break-words">
                             {adj.date} • {adj.adjustmentType}
                           </span>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                                 adj.status === 'Approved'
@@ -1351,10 +1354,10 @@ export default function Payroll() {
                           </div>
                         )}
 
-                        <p className="text-slate-700 italic">"{adj.reason}"</p>
+                        <p className="text-slate-700 italic break-words">"{adj.reason}"</p>
 
                         {adj.adminNote && (
-                          <p className="text-[11px] font-semibold text-[#084e8d] bg-blue-50 px-2.5 py-1.5 rounded-lg">
+                          <p className="text-[11px] font-semibold text-[#084e8d] bg-blue-50 px-2.5 py-1.5 rounded-lg break-words">
                             Reply: {adj.adminNote}
                           </p>
                         )}
@@ -1368,9 +1371,9 @@ export default function Payroll() {
                                 setReviewNotes((prev) => ({ ...prev, [adj._id]: e.target.value }))
                               }
                               placeholder="Reply"
-                              className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-[11px]"
+                              className="w-full min-w-0 px-2.5 py-1.5 border border-slate-300 rounded-lg text-[11px]"
                             />
-                            <div className="flex gap-2">
+                            <div className="flex flex-wrap gap-2">
                               <button
                                 type="button"
                                 onClick={() => handleReviewAdjustment(adj._id, 'Approved')}
