@@ -1,5 +1,6 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import MainLayout from './components/layout/Mainlayout';
+import PWAUpdateBanner from './components/PWAUpdateBanner';
 
 // Auth Pages
 import Login from './pages/auth/login';
@@ -31,6 +32,7 @@ import AuditTrail from './pages/admin/AuditTrail';
 function App() {
   return (
     <Router>
+      <PWAUpdateBanner />
       <Routes>
         {/* Authentication Routes */}
         <Route path="/login" element={<Login />} />
